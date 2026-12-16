@@ -564,21 +564,24 @@ diag::Severity DiagnosticIDs::getDiagnosticListHighestSeverity(
     // Ignore -pedantic diagnostics inside __extension__ blocks.
     // (The diagnostics controlled by -pedantic are the extension diagnostics
     // that are not enabled by default.)
-    bool EnabledByDefault = false;
-    bool IsExtensionDiag = isExtensionDiag(DiagID, EnabledByDefault);
-    if (Diag.AllExtensionsSilenced && IsExtensionDiag && !EnabledByDefault)
-      return diag::Severity::Ignored;
+    if (Diag.AllExtensionsSilenced ||
+        State->ExtBehavior != diag::Severity::Ignored) {
+      bool EnabledByDefault = false;
+      bool IsExtensionDiag = isExtensionDiag(DiagID, EnabledByDefault);
+      if (Diag.AllExtensionsSilenced && IsExtensionDiag && !EnabledByDefault)
+        return diag::Severity::Ignored;
 
-    // For extension diagnostics that haven't been explicitly mapped, check if
-    // we should upgrade the diagnostic. Skip if the user explicitly
-    // suppressed it (e.g. -Wno-foo).
-    if (IsExtensionDiag &&
-        !(Mapping.isUser() && Result == diag::Severity::Ignored)) {
-      if (Mapping.hasNoWarningAsError())
-        Result = std::max(
-            Result, std::min(State->ExtBehavior, diag::Severity::Warning));
-      else
-        Result = std::max(Result, State->ExtBehavior);
+      // For extension diagnostics that haven't been explicitly mapped, check if
+      // we should upgrade the diagnostic. Skip if the user explicitly
+      // suppressed it (e.g. -Wno-foo).
+      if (IsExtensionDiag &&
+          !(Mapping.isUser() && Result == diag::Severity::Ignored)) {
+        if (Mapping.hasNoWarningAsError())
+          Result = std::max(
+              Result, std::min(State->ExtBehavior, diag::Severity::Warning));
+        else
+          Result = std::max(Result, State->ExtBehavior);
+      }
     }
 
     // At this point, ignored errors can no longer be upgraded.
