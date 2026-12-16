@@ -333,10 +333,12 @@ public:
 
   /// Returns the alignment of the type source info data block that is
   /// specific to this type.
-  unsigned getLocalDataAlignment() const {
+  constexpr unsigned getLocalDataAlignment() const {
     // We don't preserve any location information.
     return 1;
   }
+
+  QualType getInnerTypeOrNull() const { return QualType(getTypePtr(), 0); }
 
 private:
   friend class TypeLoc;
@@ -384,7 +386,7 @@ template <class Base, class Derived, class TypeClass, class LocalData>
 class ConcreteTypeLoc : public Base {
   friend class TypeLoc;
 
-  const Derived *asDerived() const {
+  constexpr const Derived *asDerived() const {
     return static_cast<const Derived*>(this);
   }
 
@@ -398,7 +400,7 @@ class ConcreteTypeLoc : public Base {
   }
 
 public:
-  unsigned getLocalDataAlignment() const {
+  constexpr unsigned getLocalDataAlignment() const {
     return std::max(unsigned(alignof(LocalData)),
                     asDerived()->getExtraLocalDataAlignment());
   }
@@ -439,7 +441,7 @@ protected:
     return 0;
   }
 
-  unsigned getExtraLocalDataAlignment() const {
+  constexpr unsigned getExtraLocalDataAlignment() const {
     return 1;
   }
 
@@ -466,6 +468,10 @@ protected:
 
   struct HasNoInnerType {};
   HasNoInnerType getInnerType() const { return HasNoInnerType(); }
+
+  QualType getInnerTypeOrNull() const {
+    return getInnerTypeOrNull(asDerived()->getInnerType());
+  }
 
   TypeLoc getInnerTypeLoc() const {
     return TypeLoc(asDerived()->getInnerType(), getNonLocalData());
@@ -501,6 +507,9 @@ private:
   TypeLoc getNextTypeLoc(QualType T) const {
     return TypeLoc(T, getNonLocalData());
   }
+
+  static QualType getInnerTypeOrNull(HasNoInnerType _) { return {}; }
+  static QualType getInnerTypeOrNull(QualType T) { return T; }
 };
 
 /// A metaprogramming class designed for concrete subtypes of abstract
@@ -612,6 +621,12 @@ public:
 
   unsigned getExtraLocalDataSize() const {
     return needsExtraLocalData() ? sizeof(WrittenBuiltinSpecs) : 0;
+  }
+
+  constexpr unsigned getLocalDataAlignment() const {
+    static_assert(alignof(WrittenBuiltinSpecs) <= alignof(BuiltinLocInfo),
+                  "WrittenBuiltinSpecs alignment exceeds BuiltinLocInfo");
+    return alignof(BuiltinLocInfo);
   }
 
   unsigned getExtraLocalDataAlignment() const {
@@ -961,7 +976,7 @@ public:
     return (this->getNumProtocols() + 2) * sizeof(SourceLocation) ;
   }
 
-  unsigned getExtraLocalDataAlignment() const {
+  constexpr unsigned getExtraLocalDataAlignment() const {
     return alignof(SourceLocation);
   }
 
@@ -1280,7 +1295,7 @@ public:
          + this->getNumProtocols() * sizeof(SourceLocation);
   }
 
-  unsigned getExtraLocalDataAlignment() const {
+  constexpr unsigned getExtraLocalDataAlignment() const {
     static_assert(alignof(ObjCObjectTypeLoc) >= alignof(TypeSourceInfo *),
                   "not enough alignment for tail-allocated data");
     return alignof(TypeSourceInfo *);
@@ -1779,7 +1794,9 @@ public:
     return (getNumParams() * sizeof(ParmVarDecl *)) + ExceptSpecSize;
   }
 
-  unsigned getExtraLocalDataAlignment() const { return alignof(ParmVarDecl *); }
+  constexpr unsigned getExtraLocalDataAlignment() const {
+    return alignof(ParmVarDecl *);
+  }
 
   QualType getInnerType() const { return getTypePtr()->getReturnType(); }
 };
@@ -1977,7 +1994,7 @@ public:
     return getNumArgs() * sizeof(TemplateArgumentLocInfo);
   }
 
-  unsigned getExtraLocalDataAlignment() const {
+  constexpr unsigned getExtraLocalDataAlignment() const {
     return alignof(TemplateArgumentLocInfo);
   }
 

@@ -26,6 +26,7 @@
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -59,52 +60,49 @@ SourceRange TypeLoc::getLocalSourceRangeImpl(TypeLoc TL) {
 
 namespace {
 
-class TypeAligner : public TypeLocVisitor<TypeAligner, unsigned> {
-public:
+constexpr std::array<uint8_t, TypeLoc::Qualified + 1>
+makeLocalDataAlignments() {
+  std::array<uint8_t, TypeLoc::Qualified + 1> Aligns{};
 #define ABSTRACT_TYPELOC(CLASS, PARENT)
-#define TYPELOC(CLASS, PARENT) \
-  unsigned Visit##CLASS##TypeLoc(CLASS##TypeLoc TyLoc) { \
-    return TyLoc.getLocalDataAlignment(); \
-  }
+#define TYPELOC(CLASS, PARENT)                                                 \
+  Aligns[TypeLoc::CLASS] = CLASS##TypeLoc().getLocalDataAlignment();
 #include "clang/AST/TypeLocNodes.def"
-};
+  return Aligns;
+}
+
+constexpr auto LocalDataAlignments = makeLocalDataAlignments();
 
 } // namespace
 
 /// Returns the alignment of the type source info data block.
 unsigned TypeLoc::getLocalAlignmentForType(QualType Ty) {
-  if (Ty.isNull()) return 1;
-  return TypeAligner().Visit(TypeLoc(Ty, nullptr));
+  if (Ty.isNull())
+    return 1;
+  return LocalDataAlignments[TypeLoc(Ty, nullptr).getTypeLocClass()];
 }
-
-namespace {
-
-class TypeSizer : public TypeLocVisitor<TypeSizer, unsigned> {
-public:
-#define ABSTRACT_TYPELOC(CLASS, PARENT)
-#define TYPELOC(CLASS, PARENT) \
-  unsigned Visit##CLASS##TypeLoc(CLASS##TypeLoc TyLoc) { \
-    return TyLoc.getLocalDataSize(); \
-  }
-#include "clang/AST/TypeLocNodes.def"
-};
-
-} // namespace
 
 /// Returns the size of the type source info data block.
 unsigned TypeLoc::getFullDataSizeForType(QualType Ty) {
   unsigned Total = 0;
-  TypeLoc TyLoc(Ty, nullptr);
   unsigned MaxAlign = 1;
-  while (!TyLoc.isNull()) {
-    unsigned Align = getLocalAlignmentForType(TyLoc.getType());
-    MaxAlign = std::max(Align, MaxAlign);
-    Total = llvm::alignToPowerOf2(Total, Align);
-    Total += TypeSizer().Visit(TyLoc);
-    TyLoc = TyLoc.getNextTypeLoc();
+  while (!Ty.isNull()) {
+    TypeLoc TyLoc(Ty, nullptr);
+    switch (TyLoc.getTypeLocClass()) {
+#define ABSTRACT_TYPELOC(CLASS, PARENT)
+#define TYPELOC(CLASS, PARENT)                                                 \
+    case CLASS: {                                                              \
+      CLASS##TypeLoc TLCasted = TyLoc.castAs<CLASS##TypeLoc>();                \
+      unsigned Align = TLCasted.getLocalDataAlignment();                       \
+      MaxAlign = std::max(Align, MaxAlign);                                    \
+      Total = llvm::alignToPowerOf2(Total, Align);                             \
+      Total += TLCasted.getLocalDataSize();                                    \
+      Ty = TLCasted.getInnerTypeOrNull();                                      \
+      continue;                                                                \
+    }
+#include "clang/AST/TypeLocNodes.def"
+    }
   }
-  Total = llvm::alignToPowerOf2(Total, MaxAlign);
-  return Total;
+  return llvm::alignToPowerOf2(Total, MaxAlign);
 }
 
 namespace {
@@ -174,10 +172,10 @@ void TypeLoc::copy(TypeLoc other) {
   // layout of the data.
   if (reinterpret_cast<uintptr_t>(Data) ==
           llvm::alignToPowerOf2(reinterpret_cast<uintptr_t>(Data),
-                        TypeLocMaxDataAlign) &&
+                                TypeLocMaxDataAlign) &&
       reinterpret_cast<uintptr_t>(other.Data) ==
           llvm::alignToPowerOf2(reinterpret_cast<uintptr_t>(other.Data),
-                        TypeLocMaxDataAlign)) {
+                                TypeLocMaxDataAlign)) {
     memcpy(Data, other.Data, getFullDataSize());
     return;
   }
@@ -192,15 +190,13 @@ void TypeLoc::copy(TypeLoc other) {
 
 SourceLocation TypeLoc::getBeginLoc() const {
   TypeLoc Cur = *this;
-  TypeLoc LeftMost = Cur;
+  SourceLocation LeftMostLoc;
   while (true) {
     switch (Cur.getTypeLocClass()) {
     case FunctionProto:
       if (Cur.castAs<FunctionProtoTypeLoc>().getTypePtr()
-              ->hasTrailingReturn()) {
-        LeftMost = Cur;
-        break;
-      }
+              ->hasTrailingReturn())
+        return Cur.getLocalSourceRange().getBegin();
       [[fallthrough]];
     case FunctionNoProto:
     case ConstantArray:
@@ -212,8 +208,9 @@ SourceLocation TypeLoc::getBeginLoc() const {
       Cur = Cur.getNextTypeLoc();
       continue;
     default:
-      if (Cur.getLocalSourceRange().getBegin().isValid())
-        LeftMost = Cur;
+      if (SourceLocation Loc = Cur.getLocalSourceRange().getBegin();
+          Loc.isValid())
+        LeftMostLoc = Loc;
       Cur = Cur.getNextTypeLoc();
       if (Cur.isNull())
         break;
@@ -221,7 +218,7 @@ SourceLocation TypeLoc::getBeginLoc() const {
     } // switch
     break;
   } // while
-  return LeftMost.getLocalSourceRange().getBegin();
+  return LeftMostLoc.isValid() ? LeftMostLoc : getLocalSourceRange().getBegin();
 }
 
 SourceLocation TypeLoc::getEndLoc() const {
