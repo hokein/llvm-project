@@ -99,11 +99,11 @@ unsigned TypeLoc::getFullDataSizeForType(QualType Ty) {
   while (!TyLoc.isNull()) {
     unsigned Align = getLocalAlignmentForType(TyLoc.getType());
     MaxAlign = std::max(Align, MaxAlign);
-    Total = llvm::alignTo(Total, Align);
+    Total = llvm::alignToPowerOf2(Total, Align);
     Total += TypeSizer().Visit(TyLoc);
     TyLoc = TyLoc.getNextTypeLoc();
   }
-  Total = llvm::alignTo(Total, MaxAlign);
+  Total = llvm::alignToPowerOf2(Total, MaxAlign);
   return Total;
 }
 
@@ -173,10 +173,10 @@ void TypeLoc::copy(TypeLoc other) {
   // can memcpy because getFullDataSize() accurately reflects the
   // layout of the data.
   if (reinterpret_cast<uintptr_t>(Data) ==
-          llvm::alignTo(reinterpret_cast<uintptr_t>(Data),
+          llvm::alignToPowerOf2(reinterpret_cast<uintptr_t>(Data),
                         TypeLocMaxDataAlign) &&
       reinterpret_cast<uintptr_t>(other.Data) ==
-          llvm::alignTo(reinterpret_cast<uintptr_t>(other.Data),
+          llvm::alignToPowerOf2(reinterpret_cast<uintptr_t>(other.Data),
                         TypeLocMaxDataAlign)) {
     memcpy(Data, other.Data, getFullDataSize());
     return;
