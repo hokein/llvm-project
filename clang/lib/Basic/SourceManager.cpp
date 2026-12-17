@@ -2057,12 +2057,8 @@ InBeforeInTUCacheEntry &SourceManager::getInBeforeInTUCache(FileID LFID,
 /// Determines the order of 2 source locations in the translation unit.
 ///
 /// \returns true if LHS source location comes before RHS, false otherwise.
-bool SourceManager::isBeforeInTranslationUnit(SourceLocation LHS,
-                                              SourceLocation RHS) const {
-  assert(LHS.isValid() && RHS.isValid() && "Passed invalid source location!");
-  if (LHS == RHS)
-    return false;
-
+bool SourceManager::isBeforeInTranslationUnitSlow(SourceLocation LHS,
+                                                  SourceLocation RHS) const {
   FileIDAndOffset LOffs = getDecomposedLoc(LHS);
   FileIDAndOffset ROffs = getDecomposedLoc(RHS);
 
@@ -2082,13 +2078,13 @@ bool SourceManager::isBeforeInTranslationUnit(SourceLocation LHS,
 std::pair<bool, bool>
 SourceManager::isInTheSameTranslationUnit(FileIDAndOffset &LOffs,
                                           FileIDAndOffset &ROffs) const {
-  // If the source locations are not in the same TU, return early.
-  if (!isInTheSameTranslationUnitImpl(LOffs, ROffs))
-    return std::make_pair(false, false);
-
   // If the source locations are in the same file, just compare offsets.
   if (LOffs.first == ROffs.first)
     return std::make_pair(true, LOffs.second < ROffs.second);
+
+  // If the source locations are not in the same TU, return early.
+  if (!isInTheSameTranslationUnitImpl(LOffs, ROffs))
+    return std::make_pair(false, false);
 
   // If we are comparing a source location with multiple locations in the same
   // file, we get a big win by caching the result.

@@ -1691,7 +1691,19 @@ public:
   /// Determines the order of 2 source locations in the translation unit.
   ///
   /// \returns true if LHS source location comes before RHS, false otherwise.
-  bool isBeforeInTranslationUnit(SourceLocation LHS, SourceLocation RHS) const;
+  bool isBeforeInTranslationUnit(SourceLocation LHS, SourceLocation RHS) const {
+    assert(LHS.isValid() && RHS.isValid() && "Passed invalid source location!");
+    if (LHS == RHS)
+      return false;
+
+    SourceLocation::UIntTy LOffset = LHS.getOffset();
+    SourceLocation::UIntTy ROffset = RHS.getOffset();
+    if (LOffset >= LastLookupStartOffset && LOffset < LastLookupEndOffset &&
+        ROffset >= LastLookupStartOffset && ROffset < LastLookupEndOffset)
+      return LOffset < ROffset;
+
+    return isBeforeInTranslationUnitSlow(LHS, RHS);
+  }
 
   /// Determines whether the two decomposed source location is in the
   ///        same translation unit. As a byproduct, it also calculates the order
@@ -2021,6 +2033,8 @@ private:
   FileID getFileIDLocal(SourceLocation::UIntTy SLocOffset) const;
   FileID getFileIDLoaded(SourceLocation::UIntTy SLocOffset) const;
   FileIDAndOffset getDecomposedLocSlow(SourceLocation::UIntTy SLocOffset) const;
+  bool isBeforeInTranslationUnitSlow(SourceLocation LHS,
+                                     SourceLocation RHS) const;
 
   SourceLocation getExpansionLocSlowCase(SourceLocation Loc) const;
   SourceLocation getSpellingLocSlowCase(SourceLocation Loc) const;
