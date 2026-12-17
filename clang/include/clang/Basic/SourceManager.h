@@ -1595,9 +1595,10 @@ public:
   bool isInFileID(SourceLocation Loc, FileID FID,
                   unsigned *RelativeOffset = nullptr) const {
     SourceLocation::UIntTy Offs = Loc.getOffset();
-    if (isOffsetInFileID(FID, Offs)) {
+    SourceLocation::UIntTy StartOffset;
+    if (isOffsetInFileID(FID, Offs, &StartOffset)) {
       if (RelativeOffset)
-        *RelativeOffset = Offs - getSLocEntry(FID).getOffset();
+        *RelativeOffset = Offs - StartOffset;
       return true;
     }
 
@@ -1919,6 +1920,17 @@ private:
     return getLoadedSLocEntry(static_cast<unsigned>(-ID - 2), Invalid);
   }
 
+  /// Get the starting offset for a loaded SLocEntry by its unwrapped FileID
+  /// (which must be < -1), avoiding full deserialization if its offset is
+  /// already loaded.
+  SourceLocation::UIntTy getLoadedSLocEntryOffsetByID(int ID) const {
+    unsigned Index = static_cast<unsigned>(-ID - 2);
+    assert(Index < LoadedSLocEntryTable.size() && "Invalid index");
+    if (SLocEntryOffsetLoaded[Index])
+      return LoadedSLocEntryTable[Index].getOffset();
+    return loadSLocEntry(Index, nullptr).getOffset();
+  }
+
   FileID getFileID(SourceLocation::UIntTy SLocOffset) const {
     // If our one-entry cache covers this offset, just return it.
     if (SLocOffset >= LastLookupStartOffset && SLocOffset < LastLookupEndOffset)
@@ -1943,23 +1955,41 @@ private:
 
   /// Return true if the specified FileID contains the
   /// specified SourceLocation offset.  This is a very hot method.
-  inline bool isOffsetInFileID(FileID FID,
-                               SourceLocation::UIntTy SLocOffset) const {
-    const SrcMgr::SLocEntry &Entry = getSLocEntry(FID);
-    // If the entry is after the offset, it can't contain it.
-    if (SLocOffset < Entry.getOffset()) return false;
-
-    // If this is the very last entry then it does.
-    if (FID.ID == -2)
+  inline bool
+  isOffsetInFileID(FileID FID, SourceLocation::UIntTy SLocOffset,
+                   SourceLocation::UIntTy *StartOffset = nullptr) const {
+    if (FID.ID >= 0) {
+      unsigned Index = static_cast<unsigned>(FID.ID);
+      assert(Index < LocalLocOffsetTable.size() && "Invalid index");
+      SourceLocation::UIntTy Start = LocalLocOffsetTable[Index];
+      // If the entry is after the offset, it can't contain it.
+      if (SLocOffset < Start)
+        return false;
+      SourceLocation::UIntTy End =
+          Index + 1 == LocalLocOffsetTable.size()
+              ? NextLocalOffset
+              : LocalLocOffsetTable[Index + 1];
+      if (SLocOffset >= End)
+        return false;
+      if (StartOffset)
+        *StartOffset = Start;
       return true;
+    }
 
-    // If it is the last local entry, then it does if the location is local.
-    if (FID.ID+1 == static_cast<int>(LocalSLocEntryTable.size()))
-      return SLocOffset < NextLocalOffset;
+    if (FID.ID == -1)
+      return false;
 
-    // Otherwise, the entry after it has to not include it. This works for both
-    // local and loaded entries.
-    return SLocOffset < getSLocEntryByID(FID.ID+1).getOffset();
+    SourceLocation::UIntTy Start = getLoadedSLocEntryOffsetByID(FID.ID);
+    if (SLocOffset < Start)
+      return false;
+
+    // If this is the very last loaded entry then it does.
+    if (FID.ID != -2 && SLocOffset >= getLoadedSLocEntryOffsetByID(FID.ID + 1))
+      return false;
+
+    if (StartOffset)
+      *StartOffset = Start;
+    return true;
   }
 
   /// Returns the previous in-order FileID or an invalid FileID if there

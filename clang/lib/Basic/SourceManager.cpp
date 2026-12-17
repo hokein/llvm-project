@@ -1574,20 +1574,27 @@ bool SourceManager::isInMainFile(SourceLocation Loc) const {
 
 /// The size of the SLocEntry that \p FID represents.
 unsigned SourceManager::getFileIDSize(FileID FID) const {
+  int ID = FID.ID;
+  if (ID == 0 || ID == -1)
+    return 0;
+
+  if (ID > 0) {
+    unsigned Index = static_cast<unsigned>(ID);
+    assert(Index < LocalLocOffsetTable.size() && "Invalid index");
+    SourceLocation::UIntTy NextOffset =
+        Index + 1 == LocalLocOffsetTable.size()
+            ? NextLocalOffset
+            : LocalLocOffsetTable[Index + 1];
+    return NextOffset - LocalLocOffsetTable[Index] - 1;
+  }
+
   bool Invalid = false;
-  const SrcMgr::SLocEntry &Entry = getSLocEntry(FID, &Invalid);
+  const SrcMgr::SLocEntry &Entry = getLoadedSLocEntryByID(ID, &Invalid);
   if (Invalid)
     return 0;
 
-  int ID = FID.ID;
-  SourceLocation::UIntTy NextOffset;
-  if ((ID > 0 && unsigned(ID+1) == local_sloc_entry_size()))
-    NextOffset = getNextLocalOffset();
-  else if (ID+1 == -1)
-    NextOffset = MaxLoadedOffset;
-  else
-    NextOffset = getSLocEntry(FileID::get(ID+1)).getOffset();
-
+  SourceLocation::UIntTy NextOffset =
+      ID == -2 ? MaxLoadedOffset : getLoadedSLocEntryOffsetByID(ID + 1);
   return NextOffset - Entry.getOffset() - 1;
 }
 
