@@ -1137,7 +1137,12 @@ const char *SourceManager::getCharacterData(SourceLocation SL,
 /// this is significantly cheaper to compute than the line number.
 unsigned SourceManager::getColumnNumber(FileID FID, unsigned FilePos,
                                         bool *Invalid) const {
-  std::optional<llvm::MemoryBufferRef> MemBuf = getBufferOrNone(FID);
+  std::optional<llvm::MemoryBufferRef> MemBuf;
+  if (FID.isValid() && LastLineNoFileIDQuery == FID)
+    MemBuf = LastLineNoContentCache->getBufferOrNone(Diag, getFileManager(),
+                                                     SourceLocation());
+  else
+    MemBuf = getBufferOrNone(FID);
   if (Invalid)
     *Invalid = !MemBuf;
 
@@ -1317,6 +1322,13 @@ unsigned SourceManager::getLineNumber(FileID FID, unsigned FilePos,
     Content = &Entry.getFile().getContentCache();
   }
 
+  return getLineNumberImpl(FID, Content, FilePos, Invalid);
+}
+
+unsigned SourceManager::getLineNumberImpl(FileID FID,
+                                          const ContentCache *Content,
+                                          unsigned FilePos,
+                                          bool *Invalid) const {
   // If this is the first use of line information for this buffer, compute the
   // SourceLineCache for it on demand.
   if (!Content->SourceLineCache) {
@@ -1465,30 +1477,32 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
   if (Loc.isInvalid()) return PresumedLoc();
 
   // Presumed locations are always for expansion points.
-  FileIDAndOffset LocInfo = getDecomposedExpansionLoc(Loc);
+  Loc = getExpansionLoc(Loc);
+  FileID OrigFID = getFileID(Loc);
 
   bool Invalid = false;
-  const SLocEntry &Entry = getSLocEntry(LocInfo.first, &Invalid);
+  const SLocEntry &Entry = getSLocEntry(OrigFID, &Invalid);
   if (Invalid || !Entry.isFile())
     return PresumedLoc();
 
+  unsigned Offset = Loc.getOffset() - Entry.getOffset();
   const SrcMgr::FileInfo &FI = Entry.getFile();
   const SrcMgr::ContentCache *C = &FI.getContentCache();
 
   // To get the source name, first consult the FileEntry (if one exists)
   // before the MemBuffer as this will avoid unnecessarily paging in the
   // MemBuffer.
-  FileID FID = LocInfo.first;
+  FileID FID = OrigFID;
   StringRef Filename;
   if (C->OrigEntry)
     Filename = C->OrigEntry->getName();
   else if (auto Buffer = C->getBufferOrNone(Diag, getFileManager()))
     Filename = Buffer->getBufferIdentifier();
 
-  unsigned LineNo = getLineNumber(LocInfo.first, LocInfo.second, &Invalid);
+  unsigned LineNo = getLineNumberImpl(OrigFID, C, Offset, &Invalid);
   if (Invalid)
     return PresumedLoc();
-  unsigned ColNo  = getColumnNumber(LocInfo.first, LocInfo.second, &Invalid);
+  unsigned ColNo = getColumnNumber(OrigFID, Offset, &Invalid);
   if (Invalid)
     return PresumedLoc();
 
@@ -1499,11 +1513,11 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
   if (UseLineDirectives && FI.hasLineDirectives()) {
     assert(LineTable && "Can't have linetable entries without a LineTable!");
     // See if there is a #line directive before this.  If so, get it.
-    if (const LineEntry *Entry =
-          LineTable->FindNearestLineEntry(LocInfo.first, LocInfo.second)) {
+    if (const LineEntry *LineEnt =
+            LineTable->FindNearestLineEntry(OrigFID, Offset)) {
       // If the LineEntry indicates a filename, use it.
-      if (Entry->FilenameID != -1) {
-        Filename = LineTable->getFilename(Entry->FilenameID);
+      if (LineEnt->FilenameID != -1) {
+        Filename = LineTable->getFilename(LineEnt->FilenameID);
         // The contents of files referenced by #line are not in the
         // SourceManager
         FID = FileID::get(0);
@@ -1513,15 +1527,16 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
       // be multiple lines down from the line entry.  Add the difference in
       // physical line numbers from the query point and the line marker to the
       // total.
-      unsigned MarkerLineNo = getLineNumber(LocInfo.first, Entry->FileOffset);
-      LineNo = Entry->LineNo + (LineNo-MarkerLineNo-1);
+      unsigned MarkerLineNo =
+          getLineNumberImpl(OrigFID, C, LineEnt->FileOffset, nullptr);
+      LineNo = LineEnt->LineNo + (LineNo - MarkerLineNo - 1);
 
       // Note that column numbers are not molested by line markers.
 
       // Handle virtual #include manipulation.
-      if (Entry->IncludeOffset) {
-        IncludeLoc = getLocForStartOfFile(LocInfo.first);
-        IncludeLoc = IncludeLoc.getLocWithOffset(Entry->IncludeOffset);
+      if (LineEnt->IncludeOffset) {
+        IncludeLoc = SourceLocation::getFileLoc(Entry.getOffset())
+                         .getLocWithOffset(LineEnt->IncludeOffset);
       }
     }
   }

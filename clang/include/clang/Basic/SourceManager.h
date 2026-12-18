@@ -1995,6 +1995,8 @@ private:
   SourceLocation getSpellingLocSlowCase(SourceLocation Loc) const;
   SourceLocation getFileLocSlowCase(SourceLocation Loc,
                                     unsigned MaxDepth) const;
+  unsigned getLineNumberImpl(FileID FID, const SrcMgr::ContentCache *Content,
+                             unsigned FilePos, bool *Invalid) const;
 
   /// A chunk of a macro argument expansion that was spelled in the file whose
   /// macro argument cache is being computed: \c Length bytes at

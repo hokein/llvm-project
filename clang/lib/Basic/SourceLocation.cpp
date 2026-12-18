@@ -212,12 +212,14 @@ unsigned FullSourceLoc::getFileOffset() const {
 
 unsigned FullSourceLoc::getLineNumber(bool *Invalid) const {
   assert(isValid());
-  return SrcMgr->getLineNumber(getFileID(), getFileOffset(), Invalid);
+  auto [FID, Offset] = getDecomposedLoc();
+  return SrcMgr->getLineNumber(FID, Offset, Invalid);
 }
 
 unsigned FullSourceLoc::getColumnNumber(bool *Invalid) const {
   assert(isValid());
-  return SrcMgr->getColumnNumber(getFileID(), getFileOffset(), Invalid);
+  auto [FID, Offset] = getDecomposedLoc();
+  return SrcMgr->getColumnNumber(FID, Offset, Invalid);
 }
 
 const FileEntry *FullSourceLoc::getFileEntry() const {
