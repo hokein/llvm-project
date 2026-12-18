@@ -1848,17 +1848,9 @@ public:
   /// Gets the location of the immediate macro caller, one level up the stack
   /// toward the initial macro typed into the source.
   SourceLocation getImmediateMacroCallerLoc(SourceLocation Loc) const {
-    if (!Loc.isMacroID()) return Loc;
-
-    // When we have the location of (part of) an expanded parameter, its
-    // spelling location points to the argument as expanded in the macro call,
-    // and therefore is used to locate the macro caller.
-    if (isMacroArgExpansion(Loc))
-      return getImmediateSpellingLoc(Loc);
-
-    // Otherwise, the caller of the macro is located where this macro is
-    // expanded (while the spelling is part of the macro definition).
-    return getImmediateExpansionRange(Loc).getBegin();
+    if (!Loc.isMacroID())
+      return Loc;
+    return getImmediateMacroCallerLocSlowCase(Loc);
   }
 
   /// \return Location of the top-level macro caller.
@@ -1995,6 +1987,7 @@ private:
   SourceLocation getSpellingLocSlowCase(SourceLocation Loc) const;
   SourceLocation getFileLocSlowCase(SourceLocation Loc,
                                     unsigned MaxDepth) const;
+  SourceLocation getImmediateMacroCallerLocSlowCase(SourceLocation Loc) const;
   unsigned getLineNumberImpl(FileID FID, const SrcMgr::ContentCache *Content,
                              unsigned FilePos, bool *Invalid) const;
 

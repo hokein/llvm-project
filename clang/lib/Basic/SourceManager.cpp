@@ -962,11 +962,36 @@ SourceLocation SourceManager::getFileLocSlowCase(SourceLocation Loc,
 /// spelling location referenced by the ID.  This is the first level down
 /// towards the place where the characters that make up the lexed token can be
 /// found.  This should not generally be used by clients.
-SourceLocation SourceManager::getImmediateSpellingLoc(SourceLocation Loc) const{
-  if (Loc.isFileID()) return Loc;
-  FileIDAndOffset LocInfo = getDecomposedLoc(Loc);
-  Loc = getSLocEntry(LocInfo.first).getExpansion().getSpellingLoc();
-  return Loc.getLocWithOffset(LocInfo.second);
+SourceLocation SourceManager::getImmediateSpellingLoc(SourceLocation Loc) const {
+  if (Loc.isFileID())
+    return Loc;
+  bool Invalid = false;
+  const SLocEntry &Entry = getSLocEntry(getFileID(Loc), &Invalid);
+  if (Invalid)
+    return SourceLocation();
+  return Entry.getExpansion().getSpellingLoc().getLocWithOffset(
+      Loc.getOffset() - Entry.getOffset());
+}
+
+SourceLocation
+SourceManager::getImmediateMacroCallerLocSlowCase(SourceLocation Loc) const {
+  assert(Loc.isMacroID() && "Expected a macro loc");
+  bool Invalid = false;
+  const SLocEntry &Entry = getSLocEntry(getFileID(Loc), &Invalid);
+  if (Invalid)
+    return SourceLocation();
+  const ExpansionInfo &ExpInfo = Entry.getExpansion();
+
+  // When we have the location of (part of) an expanded parameter, its
+  // spelling location points to the argument as expanded in the macro call,
+  // and therefore is used to locate the macro caller.
+  if (ExpInfo.isMacroArgExpansion())
+    return ExpInfo.getSpellingLoc().getLocWithOffset(Loc.getOffset() -
+                                                     Entry.getOffset());
+
+  // Otherwise, the caller of the macro is located where this macro is
+  // expanded (while the spelling is part of the macro definition).
+  return ExpInfo.getExpansionLocStart();
 }
 
 /// Return the filename of the file containing a SourceLocation.
@@ -986,8 +1011,17 @@ SourceManager::getImmediateExpansionRange(SourceLocation Loc) const {
 }
 
 SourceLocation SourceManager::getTopMacroCallerLoc(SourceLocation Loc) const {
-  while (isMacroArgExpansion(Loc))
-    Loc = getImmediateSpellingLoc(Loc);
+  while (Loc.isMacroID()) {
+    bool Invalid = false;
+    const SLocEntry &Entry = getSLocEntry(getFileID(Loc), &Invalid);
+    if (Invalid)
+      return SourceLocation();
+    const ExpansionInfo &ExpInfo = Entry.getExpansion();
+    if (!ExpInfo.isMacroArgExpansion())
+      break;
+    Loc = ExpInfo.getSpellingLoc().getLocWithOffset(Loc.getOffset() -
+                                                    Entry.getOffset());
+  }
   return Loc;
 }
 
@@ -1001,8 +1035,7 @@ CharSourceRange SourceManager::getExpansionRange(SourceLocation Loc) const {
 
   // Fully resolve the start and end locations to their ultimate expansion
   // points.
-  while (!Res.getBegin().isFileID())
-    Res.setBegin(getImmediateExpansionRange(Res.getBegin()).getBegin());
+  Res.setBegin(getExpansionLoc(Res.getBegin()));
   while (!Res.getEnd().isFileID()) {
     CharSourceRange EndRange = getImmediateExpansionRange(Res.getEnd());
     Res.setEnd(EndRange.getEnd());
@@ -1036,22 +1069,22 @@ bool SourceManager::isAtStartOfImmediateMacroExpansion(SourceLocation Loc,
                                              SourceLocation *MacroBegin) const {
   assert(Loc.isValid() && Loc.isMacroID() && "Expected a valid macro loc");
 
-  FileIDAndOffset DecompLoc = getDecomposedLoc(Loc);
-  if (DecompLoc.second > 0)
-    return false; // Does not point at the start of expansion range.
-
+  FileID FID = getFileID(Loc);
   bool Invalid = false;
-  const SrcMgr::ExpansionInfo &ExpInfo =
-      getSLocEntry(DecompLoc.first, &Invalid).getExpansion();
+  const SrcMgr::SLocEntry &Entry = getSLocEntry(FID, &Invalid);
   if (Invalid)
     return false;
+  if (Loc.getOffset() != Entry.getOffset())
+    return false; // Does not point at the start of expansion range.
+
+  const SrcMgr::ExpansionInfo &ExpInfo = Entry.getExpansion();
   SourceLocation ExpLoc = ExpInfo.getExpansionLocStart();
 
   if (ExpInfo.isMacroArgExpansion()) {
     // For macro argument expansions, check if the previous FileID is part of
     // the same argument expansion, in which case this Loc is not at the
     // beginning of the expansion.
-    FileID PrevFID = getPreviousFileID(DecompLoc.first);
+    FileID PrevFID = getPreviousFileID(FID);
     if (!PrevFID.isInvalid()) {
       const SrcMgr::SLocEntry &PrevEntry = getSLocEntry(PrevFID, &Invalid);
       if (Invalid)
@@ -1972,7 +2005,7 @@ FileID SourceManager::getUniqueLoadedASTFileID(SourceLocation Loc) const {
   assert(isLoadedSourceLocation(Loc) &&
          "Must be a source location in a loaded PCH/Module file");
 
-  auto [FID, Ignore] = getDecomposedLoc(Loc);
+  FileID FID = getFileID(Loc);
   // `LoadedSLocEntryAllocBegin` stores the sorted lowest FID of each loaded
   // allocation. Later allocations have lower FileIDs. The call below is to find
   // the lowest FID of a loaded allocation from any FID in the same allocation.
@@ -1980,7 +2013,7 @@ FileID SourceManager::getUniqueLoadedASTFileID(SourceLocation Loc) const {
   const FileID *FirstFID =
       llvm::lower_bound(LoadedSLocEntryAllocBegin, FID, std::greater<FileID>{});
 
-  assert(FirstFID &&
+  assert(FirstFID != LoadedSLocEntryAllocBegin.end() &&
          "The failure to find the first FileID of a "
          "loaded AST from a loaded source location was unexpected.");
   return *FirstFID;
