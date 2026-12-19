@@ -87,10 +87,8 @@ class CXXOperatorCallExpr final : public CallExpr {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
 
-  SourceLocation BeginLoc;
-
-  // CXXOperatorCallExpr has some trailing objects belonging
-  // to CallExpr. See CallExpr for the details.
+  // CXXOperatorCallExpr stores its BeginLoc in CallExpr::CachedBeginLoc and
+  // has trailing objects belonging to CallExpr. See CallExpr for details.
 
   SourceRange getSourceRangeImpl() const LLVM_READONLY;
 
@@ -164,7 +162,7 @@ public:
                : getOperatorLoc();
   }
 
-  SourceLocation getBeginLoc() const { return BeginLoc; }
+  SourceLocation getBeginLoc() const { return CachedBeginLoc; }
   SourceLocation getEndLoc() const { return getSourceRangeImpl().getEnd(); }
   SourceRange getSourceRange() const { return getSourceRangeImpl(); }
 
@@ -646,11 +644,8 @@ class UserDefinedLiteral final : public CallExpr {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
 
-  /// The location of a ud-suffix within the literal.
-  SourceLocation UDSuffixLoc;
-
-  // UserDefinedLiteral has some trailing objects belonging
-  // to CallExpr. See CallExpr for the details.
+  // UserDefinedLiteral stores its UDSuffixLoc in CallExpr::UDSuffixLoc and
+  // has trailing objects belonging to CallExpr. See CallExpr for details.
 
   UserDefinedLiteral(Expr *Fn, ArrayRef<Expr *> Args, QualType Ty,
                      ExprValueKind VK, SourceLocation LitEndLoc,

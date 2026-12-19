@@ -1503,15 +1503,20 @@ static unsigned SizeOfCallExprInstance(Expr::StmtClass SC) {
 
 // changing the size of SourceLocation, CallExpr, and
 // subclasses requires careful considerations
-static_assert(sizeof(SourceLocation) == 4 && sizeof(CXXOperatorCallExpr) <= 32,
-              "we assume CXXOperatorCallExpr is at most 32 bytes");
+static_assert(sizeof(SourceLocation) == 4 && sizeof(CallExpr) <= 24 &&
+                  sizeof(CXXOperatorCallExpr) == sizeof(CallExpr) &&
+                  sizeof(CXXMemberCallExpr) == sizeof(CallExpr) &&
+                  sizeof(UserDefinedLiteral) == sizeof(CallExpr) &&
+                  sizeof(CUDAKernelCallExpr) == sizeof(CallExpr),
+              "CallExpr and its subclasses must be at most 24 bytes");
 
 CallExpr::CallExpr(StmtClass SC, Expr *Fn, ArrayRef<Expr *> PreArgs,
                    ArrayRef<Expr *> Args, QualType Ty, ExprValueKind VK,
                    SourceLocation RParenLoc, FPOptionsOverride FPFeatures,
                    unsigned MinNumArgs, ADLCallKind UsesADL)
-    : Expr(SC, Ty, VK, OK_Ordinary), RParenLoc(RParenLoc) {
-  NumArgs = std::max<unsigned>(Args.size(), MinNumArgs);
+    : Expr(SC, Ty, VK, OK_Ordinary), RParenLoc(RParenLoc), CachedBeginLoc() {
+  unsigned NumArgs = std::max<unsigned>(Args.size(), MinNumArgs);
+  CallExprBits.NumArgs = NumArgs;
   unsigned NumPreArgs = PreArgs.size();
   CallExprBits.NumPreArgs = NumPreArgs;
   assert((NumPreArgs == getNumPreArgs()) && "NumPreArgs overflow!");
@@ -1519,6 +1524,10 @@ CallExpr::CallExpr(StmtClass SC, Expr *Fn, ArrayRef<Expr *> PreArgs,
          "This CallExpr subclass is too big or unsupported");
 
   CallExprBits.UsesADL = static_cast<bool>(UsesADL);
+  CallExprBits.HasFPFeatures = FPFeatures.requiresTrailingStorage();
+  CallExprBits.IsCoroElideSafe = false;
+  CallExprBits.ExplicitObjectMemFunUsingMemberSyntax = false;
+  CallExprBits.HasCachedBeginLoc = false;
 
   setCallee(Fn);
   for (unsigned I = 0; I != NumPreArgs; ++I)
@@ -1530,24 +1539,20 @@ CallExpr::CallExpr(StmtClass SC, Expr *Fn, ArrayRef<Expr *> PreArgs,
 
   this->computeDependence();
 
-  CallExprBits.HasFPFeatures = FPFeatures.requiresTrailingStorage();
-  CallExprBits.IsCoroElideSafe = false;
-  CallExprBits.ExplicitObjectMemFunUsingMemberSyntax = false;
-  CallExprBits.HasTrailingSourceLoc = false;
-
   if (hasStoredFPFeatures())
     setStoredFPFeatures(FPFeatures);
 }
 
 CallExpr::CallExpr(StmtClass SC, unsigned NumPreArgs, unsigned NumArgs,
                    bool HasFPFeatures, EmptyShell Empty)
-    : Expr(SC, Empty), NumArgs(NumArgs) {
+    : Expr(SC, Empty), CachedBeginLoc() {
+  CallExprBits.NumArgs = NumArgs;
   CallExprBits.NumPreArgs = NumPreArgs;
   assert((NumPreArgs == getNumPreArgs()) && "NumPreArgs overflow!");
   CallExprBits.HasFPFeatures = HasFPFeatures;
   CallExprBits.IsCoroElideSafe = false;
   CallExprBits.ExplicitObjectMemFunUsingMemberSyntax = false;
-  CallExprBits.HasTrailingSourceLoc = false;
+  CallExprBits.HasCachedBeginLoc = false;
 }
 
 CallExpr *CallExpr::Create(const ASTContext &Ctx, Expr *Fn,
@@ -1564,7 +1569,7 @@ CallExpr *CallExpr::Create(const ASTContext &Ctx, Expr *Fn,
   CallExpr *E =
       new (Mem) CallExpr(CallExprClass, Fn, /*PreArgs=*/{}, Args, Ty, VK,
                          RParenLoc, FPFeatures, MinNumArgs, UsesADL);
-  E->updateTrailingSourceLoc();
+  E->updateCachedBeginLoc();
   return E;
 }
 

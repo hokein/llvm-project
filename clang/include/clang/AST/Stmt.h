@@ -573,13 +573,20 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned ExplicitObjectMemFunUsingMemberSyntax : 1;
 
-    /// Indicates that SourceLocations are cached as
-    /// Trailing objects. See the definition of CallExpr.
+    /// Indicates that the begin source location is cached in CachedBeginLoc.
     LLVM_PREFERRED_TYPE(bool)
-    unsigned HasTrailingSourceLoc : 1;
+    unsigned HasCachedBeginLoc : 1;
+
+    /// Padding used by derived classes (e.g. CXXOperatorCallExprBitfields).
+    /// If you need to add some data here, shrink this padding and add your
+    /// data above. NumCallExprBits also needs to be updated.
+    unsigned : 32 - NumExprBits - 6;
+
+    /// The number of arguments in the call expression.
+    unsigned NumArgs;
   };
 
-  enum { NumCallExprBits = 25 };
+  enum { NumCallExprBits = NumExprBits + 6 };
 
   class MemberExprBitfields {
     friend class ASTStmtReader;
@@ -794,6 +801,9 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned IsReversed : 1;
   };
+  static_assert(sizeof(CXXOperatorCallExprBitfields) <= 4,
+                "CXXOperatorCallExprBitfields must be <= 4 bytes to "
+                "avoid trashing CallExprBitfields::NumArgs!");
 
   class CXXRewrittenBinaryOperatorBitfields {
     friend class ASTStmtReader;

@@ -1325,4 +1325,55 @@ TEST(ObjCSelectorExpr, LocationsValidationBrokenLines) {
                              traverse(TK_AsIs, objcSelectorExpr()), Lang_OBJC));
 }
 
+TEST(CXXMemberCallExpr, ChainedCallRange) {
+  RangeVerifier<CXXMemberCallExpr> Verifier;
+  Verifier.expectRange(6, 3, 6, 11);
+  EXPECT_TRUE(Verifier.match(
+      "struct S {\n"
+      "  S b();\n"
+      "  void c();\n"
+      "};\n"
+      "void f(S a) {\n"
+      "  a.b().c();\n"
+      "}\n",
+      cxxMemberCallExpr(callee(memberExpr(member(hasName("c"))))), Lang_CXX11));
+}
+
+TEST(CXXMemberCallExpr, ImplicitThisCallRange) {
+  RangeVerifier<CXXMemberCallExpr> Verifier;
+  Verifier.expectRange(3, 14, 3, 16);
+  EXPECT_TRUE(Verifier.match("struct S {\n"
+                             "  void g();\n"
+                             "  void f() { g(); }\n"
+                             "};\n",
+                             cxxMemberCallExpr(), Lang_CXX11));
+}
+
+TEST(CXXOperatorCallExpr, BinaryOperatorRange) {
+  RangeVerifier<CXXOperatorCallExpr> Verifier;
+  Verifier.expectRange(4, 3, 4, 7);
+  EXPECT_TRUE(Verifier.match("struct S {};\n"
+                             "S operator+(S, S);\n"
+                             "void f(S a, S b) {\n"
+                             "  a + b;\n"
+                             "}\n",
+                             cxxOperatorCallExpr(), Lang_CXX11));
+}
+
+TEST(UserDefinedLiteral, RangeAndSuffixLoc) {
+  auto AST = tooling::buildASTFromCodeWithArgs(
+      "int operator\"\"_km(unsigned long long);\n"
+      "int x = 42_km;\n",
+      {"-std=c++11"});
+  ASSERT_NE(AST, nullptr);
+  const auto *UDL = selectFirst<UserDefinedLiteral>(
+      "udl", match(userDefinedLiteral().bind("udl"), AST->getASTContext()));
+  ASSERT_NE(UDL, nullptr);
+  const SourceManager &SM = AST->getSourceManager();
+  EXPECT_EQ(SM.getSpellingLineNumber(UDL->getBeginLoc()), 2u);
+  EXPECT_EQ(SM.getSpellingColumnNumber(UDL->getBeginLoc()), 9u);
+  EXPECT_EQ(SM.getSpellingLineNumber(UDL->getUDSuffixLoc()), 2u);
+  EXPECT_EQ(SM.getSpellingColumnNumber(UDL->getUDSuffixLoc()), 11u);
+}
+
 } // end namespace

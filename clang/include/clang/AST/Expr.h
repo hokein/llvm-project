@@ -3012,12 +3012,21 @@ public:
 class CallExpr : public Expr {
   enum { FN = 0, PREARGS_START = 1 };
 
-  /// The number of arguments in the call expression.
-  unsigned NumArgs;
-
   /// The location of the right parentheses. This has a different meaning for
   /// the derived classes of CallExpr.
   SourceLocation RParenLoc;
+
+protected:
+  /// Extra SourceLocation slot shared by CallExpr and its subclasses to avoid
+  /// adding subclass data members before the trailing objects:
+  /// - CallExpr / CXXMemberCallExpr: cached begin location (valid when
+  ///   CallExprBits.HasCachedBeginLoc is set).
+  /// - CXXOperatorCallExpr: begin location of the operator expression.
+  /// - UserDefinedLiteral: location of the ud-suffix.
+  union {
+    SourceLocation CachedBeginLoc;
+    SourceLocation UDSuffixLoc;
+  };
 
   // CallExpr store some data in trailing objects. However since CallExpr
   // is used a base of other expression classes we cannot use
@@ -3034,22 +3043,17 @@ class CallExpr : public Expr {
   //
   // * An optional of type FPOptionsOverride.
   //
-  // CallExpr subclasses are asssumed to be 32 bytes or less, and CallExpr
-  // itself is 24 bytes. To avoid having to recompute or store the offset of the
-  // trailing objects, we put it at 32 bytes (such that it is suitable for all
-  // subclasses) We use the 8 bytes gap left for instances of CallExpr to store
-  // the begin source location, which has a significant impact on perf as
-  // getBeginLoc is assumed to be cheap.
-  // The layourt is as follow:
-  // CallExpr | Begin | 4 bytes left | Trailing Objects
-  // CXXMemberCallExpr | Trailing Objects
-  // A bit in CallExprBitfields indicates if source locations are present.
+  // CallExpr and all of its subclasses have no additional data members beyond
+  // Expr + RParenLoc + the shared SourceLocation union above (24 bytes on
+  // LP64, 20 bytes on ILP32), so the trailing objects start immediately after
+  // CallExpr at OffsetToTrailingObjects.
 
-protected:
-  static constexpr unsigned OffsetToTrailingObjects = 32;
+  static constexpr unsigned OffsetToTrailingObjects =
+      sizeof(Expr) + 2 * sizeof(SourceLocation);
   template <typename T>
   static constexpr unsigned
   sizeToAllocateForCallExprSubclass(unsigned SizeOfTrailingObjects) {
+    static_assert(sizeof(CallExpr) == CallExpr::OffsetToTrailingObjects);
     static_assert(sizeof(T) <= CallExpr::OffsetToTrailingObjects);
     return SizeOfTrailingObjects + CallExpr::OffsetToTrailingObjects;
   }
@@ -3158,7 +3162,11 @@ public:
 
   Expr *getCallee() { return cast<Expr>(getTrailingStmts()[FN]); }
   const Expr *getCallee() const { return cast<Expr>(getTrailingStmts()[FN]); }
-  void setCallee(Expr *F) { getTrailingStmts()[FN] = F; }
+  void setCallee(Expr *F) {
+    getTrailingStmts()[FN] = F;
+    if (CallExprBits.HasCachedBeginLoc)
+      updateCachedBeginLoc();
+  }
 
   ADLCallKind getADLCallKind() const {
     return static_cast<ADLCallKind>(CallExprBits.UsesADL);
@@ -3177,10 +3185,8 @@ public:
     CallExprBits.ExplicitObjectMemFunUsingMemberSyntax = V;
     // Because the source location may be different for explicit
     // member, we reset the cached values.
-    if (CallExprBits.HasTrailingSourceLoc) {
-      CallExprBits.HasTrailingSourceLoc = false;
-      updateTrailingSourceLoc();
-    }
+    if (CallExprBits.HasCachedBeginLoc)
+      updateCachedBeginLoc();
   }
 
   bool isCoroElideSafe() const { return CallExprBits.IsCoroElideSafe; }
@@ -3200,7 +3206,7 @@ public:
   }
 
   /// getNumArgs - Return the number of actual arguments to this call.
-  unsigned getNumArgs() const { return NumArgs; }
+  unsigned getNumArgs() const { return CallExprBits.NumArgs; }
 
   /// Retrieve the call arguments.
   Expr **getArgs() {
@@ -3229,6 +3235,9 @@ public:
   void setArg(unsigned Arg, Expr *ArgExpr) {
     assert(Arg < getNumArgs() && "Arg access out of range!");
     getArgs()[Arg] = ArgExpr;
+    if (Arg == 0 && CallExprBits.HasCachedBeginLoc &&
+        (usesMemberSyntax() || CachedBeginLoc.isInvalid()))
+      updateCachedBeginLoc();
   }
 
   /// Compute and set dependence bits.
@@ -3248,13 +3257,15 @@ public:
   void shrinkNumArgs(unsigned NewNumArgs) {
     assert((NewNumArgs <= getNumArgs()) &&
            "shrinkNumArgs cannot increase the number of arguments!");
-    NumArgs = NewNumArgs;
+    CallExprBits.NumArgs = NewNumArgs;
   }
 
   /// Bluntly set a new number of arguments without doing any checks whatsoever.
   /// Only used during construction of a CallExpr in a few places in Sema.
   /// FIXME: Find a way to remove it.
-  void setNumArgsUnsafe(unsigned NewNumArgs) { NumArgs = NewNumArgs; }
+  void setNumArgsUnsafe(unsigned NewNumArgs) {
+    CallExprBits.NumArgs = NewNumArgs;
+  }
 
   typedef ExprIterator arg_iterator;
   typedef ConstExprIterator const_arg_iterator;
@@ -3344,14 +3355,16 @@ public:
   void setRParenLoc(SourceLocation L) { RParenLoc = L; }
 
   SourceLocation getBeginLoc() const {
-    if (CallExprBits.HasTrailingSourceLoc) {
-      static_assert(sizeof(CallExpr) <=
-                    OffsetToTrailingObjects + sizeof(SourceLocation));
-      return *reinterpret_cast<const SourceLocation *>(
-          reinterpret_cast<const char *>(this + 1));
-    }
+    if (CallExprBits.HasCachedBeginLoc)
+      return CachedBeginLoc;
+    return computeBeginLoc();
+  }
 
-    if (usesMemberSyntax())
+  SourceLocation getEndLoc() const { return getRParenLoc(); }
+
+private:
+  SourceLocation computeBeginLoc() const {
+    if (usesMemberSyntax() && getNumArgs() > 0 && getArg(0))
       if (auto FirstArgLoc = getArg(0)->getBeginLoc(); FirstArgLoc.isValid())
         return FirstArgLoc;
 
@@ -3362,26 +3375,14 @@ public:
     return begin;
   }
 
-  SourceLocation getEndLoc() const { return getRParenLoc(); }
-
-private:
+protected:
   friend class ASTStmtReader;
-  bool hasTrailingSourceLoc() const {
-    return CallExprBits.HasTrailingSourceLoc;
-  }
-
-  void updateTrailingSourceLoc() {
-    assert(!CallExprBits.HasTrailingSourceLoc &&
-           "Trailing source loc already set?");
-    assert(getStmtClass() == CallExprClass &&
-           "Calling setTrailingSourceLocs on a subclass of CallExpr");
-    static_assert(sizeof(CallExpr) <=
-                  OffsetToTrailingObjects + sizeof(SourceLocation));
-
-    SourceLocation *Locs =
-        reinterpret_cast<SourceLocation *>(reinterpret_cast<char *>(this + 1));
-    new (Locs) SourceLocation(getBeginLoc());
-    CallExprBits.HasTrailingSourceLoc = true;
+  void updateCachedBeginLoc() {
+    assert((getStmtClass() == CallExprClass ||
+            getStmtClass() == CXXMemberCallExprClass) &&
+           "Calling updateCachedBeginLoc on unsupported CallExpr subclass");
+    CachedBeginLoc = computeBeginLoc();
+    CallExprBits.HasCachedBeginLoc = true;
   }
 
 public:

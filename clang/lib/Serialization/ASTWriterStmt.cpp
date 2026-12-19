@@ -1857,7 +1857,7 @@ void ASTStmtWriter::VisitCXXOperatorCallExpr(CXXOperatorCallExpr *E) {
   VisitCallExpr(E);
   Record.push_back(E->getOperator());
   Record.push_back(E->isReversed());
-  Record.AddSourceLocation(E->BeginLoc);
+  Record.AddSourceLocation(E->getBeginLoc());
 
   if (!E->hasStoredFPFeatures() && !static_cast<bool>(E->getADLCallKind()) &&
       !E->isCoroElideSafe() && !E->usesMemberSyntax() && !E->isReversed())
@@ -1999,7 +1999,7 @@ void ASTStmtWriter::VisitBuiltinBitCastExpr(BuiltinBitCastExpr *E) {
 
 void ASTStmtWriter::VisitUserDefinedLiteral(UserDefinedLiteral *E) {
   VisitCallExpr(E);
-  Record.AddSourceLocation(E->UDSuffixLoc);
+  Record.AddSourceLocation(E->getUDSuffixLoc());
   Code = serialization::EXPR_USER_DEFINED_LITERAL;
 }
 

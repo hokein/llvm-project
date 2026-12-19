@@ -648,7 +648,7 @@ CXXOperatorCallExpr::CXXOperatorCallExpr(OverloadedOperatorKind OpKind,
   assert(
       (CXXOperatorCallExprBits.OperatorKind == static_cast<unsigned>(OpKind)) &&
       "OperatorKind overflow!");
-  BeginLoc = getSourceRangeImpl().getBegin();
+  CachedBeginLoc = getSourceRangeImpl().getBegin();
 }
 
 CXXOperatorCallExpr::CXXOperatorCallExpr(unsigned NumArgs, bool HasFPFeatures,
@@ -739,8 +739,10 @@ CXXMemberCallExpr *CXXMemberCallExpr::Create(const ASTContext &Ctx, Expr *Fn,
   void *Mem = Ctx.Allocate(sizeToAllocateForCallExprSubclass<CXXMemberCallExpr>(
                                SizeOfTrailingObjects),
                            alignof(CXXMemberCallExpr));
-  return new (Mem)
-      CXXMemberCallExpr(Fn, Args, Ty, VK, RP, FPFeatures, MinNumArgs);
+  CXXMemberCallExpr *E =
+      new (Mem) CXXMemberCallExpr(Fn, Args, Ty, VK, RP, FPFeatures, MinNumArgs);
+  E->updateCachedBeginLoc();
+  return E;
 }
 
 CXXMemberCallExpr *CXXMemberCallExpr::CreateEmpty(const ASTContext &Ctx,
@@ -992,8 +994,9 @@ UserDefinedLiteral::UserDefinedLiteral(Expr *Fn, ArrayRef<Expr *> Args,
                                        SourceLocation SuffixLoc,
                                        FPOptionsOverride FPFeatures)
     : CallExpr(UserDefinedLiteralClass, Fn, /*PreArgs=*/{}, Args, Ty, VK,
-               LitEndLoc, FPFeatures, /*MinNumArgs=*/0, NotADL),
-      UDSuffixLoc(SuffixLoc) {}
+               LitEndLoc, FPFeatures, /*MinNumArgs=*/0, NotADL) {
+  UDSuffixLoc = SuffixLoc;
+}
 
 UserDefinedLiteral::UserDefinedLiteral(unsigned NumArgs, bool HasFPFeatures,
                                        EmptyShell Empty)

@@ -1097,8 +1097,9 @@ void ASTStmtReader::VisitCallExpr(CallExpr *E) {
     E->setStoredFPFeatures(
         FPOptionsOverride::getFromOpaqueInt(Record.readInt()));
 
-  if (E->getStmtClass() == Stmt::CallExprClass)
-    E->updateTrailingSourceLoc();
+  if (E->getStmtClass() == Stmt::CallExprClass ||
+      E->getStmtClass() == Stmt::CXXMemberCallExprClass)
+    E->updateCachedBeginLoc();
 }
 
 void ASTStmtReader::VisitCXXMemberCallExpr(CXXMemberCallExpr *E) {
@@ -1836,7 +1837,7 @@ void ASTStmtReader::VisitCXXOperatorCallExpr(CXXOperatorCallExpr *E) {
   VisitCallExpr(E);
   E->CXXOperatorCallExprBits.OperatorKind = Record.readInt();
   E->CXXOperatorCallExprBits.IsReversed = Record.readInt();
-  E->BeginLoc = Record.readSourceLocation();
+  E->CachedBeginLoc = Record.readSourceLocation();
 }
 
 void ASTStmtReader::VisitCXXRewrittenBinaryOperator(
