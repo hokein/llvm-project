@@ -1042,6 +1042,7 @@ void ASTDeclReader::VisitFunctionDecl(FunctionDecl *FD) {
 
   FD->DNLoc = Record.readDeclarationNameLoc(FD->getDeclName());
   FD->IdentifierNamespace = Record.readInt();
+  FD->invalidateDependentContextCache();
 
   // FunctionDecl's body is handled last at ASTDeclReader::Visit,
   // after everything else is read.
@@ -2044,6 +2045,7 @@ void ASTDeclReader::ReadCXXDefinitionData(
 
     BitsUnpacker LambdaBits(Record.readInt());
     Lambda.DependencyKind = LambdaBits.getNextBits(/*Width=*/2);
+    const_cast<CXXRecordDecl *>(D)->invalidateDependentContextCache();
     Lambda.IsGenericLambda = LambdaBits.getNextBit();
     Lambda.CaptureDefault = LambdaBits.getNextBits(/*Width=*/2);
     Lambda.NumCaptures = LambdaBits.getNextBits(/*Width=*/15);
@@ -2276,6 +2278,7 @@ RedeclarableResult ASTDeclReader::VisitCXXRecordDeclImpl(CXXRecordDecl *D) {
     // Merged when we merge the template.
     auto *Template = readDeclAs<ClassTemplateDecl>();
     D->TemplateOrInstantiation = Template;
+    D->invalidateDependentContextCache();
     break;
   }
   case CXXRecMemberSpecialization: {

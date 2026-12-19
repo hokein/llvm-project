@@ -1895,6 +1895,7 @@ public:
 
   void setLambdaDependencyKind(unsigned Kind) {
     getLambdaData().DependencyKind = Kind;
+    invalidateDependentContextCache();
   }
 
   void setLambdaIsGeneric(bool IsGeneric) {

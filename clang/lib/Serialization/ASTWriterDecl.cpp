@@ -630,7 +630,7 @@ void ASTDeclWriter::VisitTypeAliasDecl(TypeAliasDecl *D) {
 }
 
 void ASTDeclWriter::VisitTagDecl(TagDecl *D) {
-  static_assert(DeclContext::NumTagDeclBits == 22,
+  static_assert(DeclContext::NumTagDeclBits == 24,
                 "You need to update the serializer after you change the "
                 "TagDeclBits");
 
@@ -660,7 +660,7 @@ void ASTDeclWriter::VisitTagDecl(TagDecl *D) {
 }
 
 void ASTDeclWriter::VisitEnumDecl(EnumDecl *D) {
-  static_assert(DeclContext::NumEnumDeclBits == 42,
+  static_assert(DeclContext::NumEnumDeclBits == 44,
                 "You need to update the serializer after you change the "
                 "EnumDeclBits");
 
@@ -703,7 +703,7 @@ void ASTDeclWriter::VisitEnumDecl(EnumDecl *D) {
 }
 
 void ASTDeclWriter::VisitRecordDecl(RecordDecl *D) {
-  static_assert(DeclContext::NumRecordDeclBits == 63,
+  static_assert(DeclContext::NumRecordDeclBits == 64,
                 "You need to update the serializer after you change the "
                 "RecordDeclBits");
 
@@ -775,7 +775,7 @@ void ASTDeclWriter::VisitDeclaratorDecl(DeclaratorDecl *D) {
 }
 
 void ASTDeclWriter::VisitFunctionDecl(FunctionDecl *D) {
-  static_assert(DeclContext::NumFunctionDeclBits == 42,
+  static_assert(DeclContext::NumFunctionDeclBits == 44,
                 "You need to update the serializer after you change the "
                 "FunctionDeclBits");
 
@@ -959,7 +959,7 @@ void ASTDeclWriter::VisitCXXDeductionGuideDecl(CXXDeductionGuideDecl *D) {
 }
 
 void ASTDeclWriter::VisitObjCMethodDecl(ObjCMethodDecl *D) {
-  static_assert(DeclContext::NumObjCMethodDeclBits == 36,
+  static_assert(DeclContext::NumObjCMethodDeclBits == 38,
                 "You need to update the serializer after you change the "
                 "ObjCMethodDeclBits");
 
@@ -1514,7 +1514,7 @@ void ASTDeclWriter::VisitCapturedDecl(CapturedDecl *CD) {
 }
 
 void ASTDeclWriter::VisitLinkageSpecDecl(LinkageSpecDecl *D) {
-  static_assert(DeclContext::NumLinkageSpecDeclBits == 16,
+  static_assert(DeclContext::NumLinkageSpecDeclBits == 18,
                 "You need to update the serializer after you change the"
                 "LinkageSpecDeclBits");
 
@@ -1772,7 +1772,7 @@ void ASTDeclWriter::VisitCXXMethodDecl(CXXMethodDecl *D) {
 }
 
 void ASTDeclWriter::VisitCXXConstructorDecl(CXXConstructorDecl *D) {
-  static_assert(DeclContext::NumCXXConstructorDeclBits == 45,
+  static_assert(DeclContext::NumCXXConstructorDeclBits == 47,
                 "You need to update the serializer after you change the "
                 "CXXConstructorDeclBits");
 
@@ -2257,7 +2257,7 @@ void ASTDeclWriter::VisitCXXExpansionStmtDecl(CXXExpansionStmtDecl *D) {
 
 /// Emit the DeclContext part of a declaration context decl.
 void ASTDeclWriter::VisitDeclContext(DeclContext *DC) {
-  static_assert(DeclContext::NumDeclContextBits == 12,
+  static_assert(DeclContext::NumDeclContextBits == 14,
                 "You need to update the serializer after you change the "
                 "DeclContextBits");
   LookupBlockOffsets Offsets;
@@ -2383,7 +2383,7 @@ void ASTDeclWriter::VisitOMPRequiresDecl(OMPRequiresDecl *D) {
 }
 
 void ASTDeclWriter::VisitOMPDeclareReductionDecl(OMPDeclareReductionDecl *D) {
-  static_assert(DeclContext::NumOMPDeclareReductionDeclBits == 14,
+  static_assert(DeclContext::NumOMPDeclareReductionDeclBits == 16,
                 "You need to update the serializer after you change the "
                 "NumOMPDeclareReductionDeclBits");
 

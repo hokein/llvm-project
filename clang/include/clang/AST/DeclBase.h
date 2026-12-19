@@ -1196,35 +1196,7 @@ public:
   /// class, but in the semantic context of the actual entity.  This property
   /// applies only to a specific decl object;  other redeclarations of the
   /// same entity may not (and probably don't) share this property.
-  void setObjectOfFriendDecl(bool PerformFriendInjection = false) {
-    unsigned OldNS = IdentifierNamespace;
-    assert((OldNS & (IDNS_Tag | IDNS_Ordinary |
-                     IDNS_TagFriend | IDNS_OrdinaryFriend |
-                     IDNS_LocalExtern | IDNS_NonMemberOperator)) &&
-           "namespace includes neither ordinary nor tag");
-    assert(!(OldNS & ~(IDNS_Tag | IDNS_Ordinary | IDNS_Type |
-                       IDNS_TagFriend | IDNS_OrdinaryFriend |
-                       IDNS_LocalExtern | IDNS_NonMemberOperator)) &&
-           "namespace includes other than ordinary or tag");
-
-    Decl *Prev = getPreviousDecl();
-    IdentifierNamespace &= ~(IDNS_Ordinary | IDNS_Tag | IDNS_Type);
-
-    if (OldNS & (IDNS_Tag | IDNS_TagFriend)) {
-      IdentifierNamespace |= IDNS_TagFriend;
-      if (PerformFriendInjection ||
-          (Prev && Prev->getIdentifierNamespace() & IDNS_Tag))
-        IdentifierNamespace |= IDNS_Tag | IDNS_Type;
-    }
-
-    if (OldNS & (IDNS_Ordinary | IDNS_OrdinaryFriend |
-                 IDNS_LocalExtern | IDNS_NonMemberOperator)) {
-      IdentifierNamespace |= IDNS_OrdinaryFriend;
-      if (PerformFriendInjection ||
-          (Prev && Prev->getIdentifierNamespace() & IDNS_Ordinary))
-        IdentifierNamespace |= IDNS_Ordinary;
-    }
-  }
+  void setObjectOfFriendDecl(bool PerformFriendInjection = false);
 
   /// Clears the namespace of this declaration.
   ///
@@ -1482,7 +1454,7 @@ class DeclContext {
   friend class ASTWriter;
 
 protected:
-  enum { NumOdrHashBits = 25 };
+  enum { NumOdrHashBits = 24 };
 
   // We use uint64_t in the bit-fields below since some bit-fields
   // cross the unsigned boundary and this breaks the packing.
@@ -1524,10 +1496,14 @@ protected:
     /// that are missing from the lookup table.
     LLVM_PREFERRED_TYPE(bool)
     mutable uint64_t HasLazyExternalLexicalLookups : 1;
+
+    /// Cached result of isDependentContext():
+    /// 0 = unknown, 1 = non-dependent, 2 = dependent.
+    mutable uint64_t DependentContextCache : 2;
   };
 
   /// Number of bits in DeclContextBitfields.
-  enum { NumDeclContextBits = 12 };
+  enum { NumDeclContextBits = 14 };
 
   /// Stores the bits used by NamespaceDecl.
   /// If modified NumNamespaceDeclBits and the accessor
@@ -1718,7 +1694,7 @@ protected:
   };
 
   /// Number of inherited and non-inherited bits in RecordDeclBitfields.
-  enum { NumRecordDeclBits = NumTagDeclBits + 41 };
+  enum { NumRecordDeclBits = NumTagDeclBits + 40 };
 
   /// Stores the bits used by OMPDeclareReductionDecl.
   /// If modified NumOMPDeclareReductionDeclBits and the accessor
@@ -2231,7 +2207,15 @@ public:
 
   /// Determines whether this context is dependent on a
   /// template parameter.
-  bool isDependentContext() const;
+  bool isDependentContextSlow() const;
+
+  bool isDependentContext() const {
+    if (unsigned Cached = DeclContextBits.DependentContextCache)
+      return Cached == 2;
+    return isDependentContextSlow();
+  }
+
+  void invalidateDependentContextCache();
 
   /// isTransparentContext - Determines whether this context is a
   /// "transparent" context, meaning that the members declared in this
@@ -2812,6 +2796,39 @@ private:
 inline bool Decl::isTemplateParameter() const {
   return getKind() == TemplateTypeParm || getKind() == NonTypeTemplateParm ||
          getKind() == TemplateTemplateParm;
+}
+
+inline void Decl::setObjectOfFriendDecl(bool PerformFriendInjection) {
+  unsigned OldNS = IdentifierNamespace;
+  assert((OldNS &
+          (IDNS_Tag | IDNS_Ordinary | IDNS_TagFriend | IDNS_OrdinaryFriend |
+           IDNS_LocalExtern | IDNS_NonMemberOperator)) &&
+         "namespace includes neither ordinary nor tag");
+  assert(!(OldNS & ~(IDNS_Tag | IDNS_Ordinary | IDNS_Type | IDNS_TagFriend |
+                     IDNS_OrdinaryFriend | IDNS_LocalExtern |
+                     IDNS_NonMemberOperator)) &&
+         "namespace includes other than ordinary or tag");
+
+  Decl *Prev = getPreviousDecl();
+  IdentifierNamespace &= ~(IDNS_Ordinary | IDNS_Tag | IDNS_Type);
+
+  if (OldNS & (IDNS_Tag | IDNS_TagFriend)) {
+    IdentifierNamespace |= IDNS_TagFriend;
+    if (PerformFriendInjection ||
+        (Prev && Prev->getIdentifierNamespace() & IDNS_Tag))
+      IdentifierNamespace |= IDNS_Tag | IDNS_Type;
+  }
+
+  if (OldNS & (IDNS_Ordinary | IDNS_OrdinaryFriend | IDNS_LocalExtern |
+               IDNS_NonMemberOperator)) {
+    IdentifierNamespace |= IDNS_OrdinaryFriend;
+    if (PerformFriendInjection ||
+        (Prev && Prev->getIdentifierNamespace() & IDNS_Ordinary))
+      IdentifierNamespace |= IDNS_Ordinary;
+  }
+
+  if (auto *DC = dyn_cast<DeclContext>(this))
+    DC->invalidateDependentContextCache();
 }
 
 // Specialization selected when ToTy is not a known subclass of DeclContext.

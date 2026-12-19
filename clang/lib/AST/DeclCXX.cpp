@@ -2058,6 +2058,7 @@ ClassTemplateDecl *CXXRecordDecl::getDescribedClassTemplate() const {
 
 void CXXRecordDecl::setDescribedClassTemplate(ClassTemplateDecl *Template) {
   TemplateOrInstantiation = Template;
+  invalidateDependentContextCache();
 }
 
 TemplateSpecializationKind CXXRecordDecl::getTemplateSpecializationKind() const{

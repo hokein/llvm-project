@@ -4307,6 +4307,7 @@ void FunctionDecl::setDescribedFunctionTemplate(
   assert(TemplateOrSpecialization.isNull() &&
          "Member function is already a specialization");
   TemplateOrSpecialization = Template;
+  invalidateDependentContextCache();
 }
 
 bool FunctionDecl::isFunctionTemplateSpecialization() const {

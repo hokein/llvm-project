@@ -384,6 +384,8 @@ Decl::~Decl() = default;
 
 void Decl::setDeclContext(DeclContext *DC) {
   DeclCtx = DC;
+  if (auto *ThisDC = dyn_cast<DeclContext>(this))
+    ThisDC->invalidateDependentContextCache();
 }
 
 void Decl::setLexicalDeclContext(DeclContext *DC) {
@@ -394,6 +396,8 @@ void Decl::setLexicalDeclContext(DeclContext *DC) {
     setDeclContextsImpl(getDeclContext(), DC, getASTContext());
   } else {
     getMultipleDC()->LexicalDC = DC;
+    if (auto *ThisDC = dyn_cast<DeclContext>(this))
+      ThisDC->invalidateDependentContextCache();
   }
 
   // FIXME: We shouldn't be changing the lexical context of declarations
@@ -421,6 +425,8 @@ void Decl::setDeclContextsImpl(DeclContext *SemaDC, DeclContext *LexicalDC,
     MDC->LexicalDC = LexicalDC;
     DeclCtx = MDC;
   }
+  if (auto *ThisDC = dyn_cast<DeclContext>(this))
+    ThisDC->invalidateDependentContextCache();
 }
 
 bool Decl::isInLocalScopeForInstantiation() const {
@@ -1322,6 +1328,13 @@ Decl *DeclContext::getNonClosureAncestor() {
 
 DeclContext::DeclContext(Decl::Kind K) {
   DeclContextBits.DeclKind = K;
+  if (K == Decl::TranslationUnit || K == Decl::Namespace)
+    DeclContextBits.DependentContextCache = 1;
+  else if (K == Decl::ClassTemplatePartialSpecialization ||
+           K == Decl::CXXExpansionStmt)
+    DeclContextBits.DependentContextCache = 2;
+  else
+    DeclContextBits.DependentContextCache = 0;
   setHasExternalLexicalStorage(false);
   setHasExternalVisibleStorage(false);
   setNeedToReconcileExternalVisibleStorage(false);
@@ -1398,38 +1411,52 @@ bool DeclContext::isStdNamespace() const {
   return II && II->isStr("std");
 }
 
-bool DeclContext::isDependentContext() const {
+void DeclContext::invalidateDependentContextCache() {
+  if (DeclContextBits.DependentContextCache == 0)
+    return;
+  DeclContextBits.DependentContextCache = 0;
+  for (Decl *D : noload_decls())
+    if (auto *ChildDC = dyn_cast<DeclContext>(D))
+      ChildDC->invalidateDependentContextCache();
+}
+
+bool DeclContext::isDependentContextSlow() const {
+  auto CacheAndReturn = [this](bool Result) {
+    DeclContextBits.DependentContextCache = Result ? 2 : 1;
+    return Result;
+  };
+
   if (isFileContext())
-    return false;
+    return CacheAndReturn(false);
 
   if (isa<ClassTemplatePartialSpecializationDecl, CXXExpansionStmtDecl>(this))
-    return true;
+    return CacheAndReturn(true);
 
   if (const auto *Record = dyn_cast<CXXRecordDecl>(this)) {
     if (Record->getDescribedClassTemplate())
-      return true;
+      return CacheAndReturn(true);
 
     if (Record->isDependentLambda())
-      return true;
+      return CacheAndReturn(true);
     if (Record->isNeverDependentLambda())
-      return false;
+      return CacheAndReturn(false);
   }
 
   if (const auto *Function = dyn_cast<FunctionDecl>(this)) {
     if (Function->getDescribedFunctionTemplate())
-      return true;
+      return CacheAndReturn(true);
 
     // Friend function declarations are dependent if their *lexical*
     // context is dependent.
     if (cast<Decl>(this)->getFriendObjectKind())
-      return getLexicalParent()->isDependentContext();
+      return CacheAndReturn(getLexicalParent()->isDependentContext());
   }
 
   // FIXME: A variable template is a dependent context, but is not a
   // DeclContext. A context within it (such as a lambda-expression)
   // should be considered dependent.
 
-  return getParent() && getParent()->isDependentContext();
+  return CacheAndReturn(getParent() && getParent()->isDependentContext());
 }
 
 bool DeclContext::isTransparentContext() const {
