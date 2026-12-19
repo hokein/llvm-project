@@ -1091,31 +1091,47 @@ const AttrVec &Decl::getAttrs() const {
   return *Attrs;
 }
 
-Decl *Decl::castFromDeclContext (const DeclContext *D) {
-  Decl::Kind DK = D->getDeclKind();
-  switch (DK) {
-#define DECL(NAME, BASE)
-#define DECL_CONTEXT(NAME)                                                     \
-  case Decl::NAME:                                                             \
-    return static_cast<NAME##Decl *>(const_cast<DeclContext *>(D));
-#include "clang/AST/DeclNodes.inc"
-  default:
-    llvm_unreachable("a decl that inherits DeclContext isn't handled");
-  }
+namespace {
+template <typename Base> struct DeclContextLayoutProbe : Base, DeclContext {};
+
+template <typename Base> constexpr uint8_t getDeclContextOffset() {
+  constexpr size_t Offset =
+      sizeof(DeclContextLayoutProbe<Base>) - sizeof(DeclContext);
+  static_assert(Offset > 0 && Offset <= UINT8_MAX,
+                "DeclContext offset out of uint8_t range");
+  return static_cast<uint8_t>(Offset);
 }
 
-DeclContext *Decl::castToDeclContext(const Decl *D) {
-  Decl::Kind DK = D->getKind();
-  switch(DK) {
+template <typename T> constexpr uint8_t getDeclContextOffsetForDecl() {
+  if constexpr (std::is_base_of_v<FunctionDecl, T>)
+    return getDeclContextOffset<DeclaratorDecl>();
+  else if constexpr (std::is_base_of_v<TagDecl, T>)
+    return getDeclContextOffset<TypeDecl>();
+  else if constexpr (std::is_base_of_v<NamespaceBaseDecl, T>)
+    return getDeclContextOffset<NamespaceBaseDecl>();
+  else if constexpr (std::is_base_of_v<OMPDeclarativeDirective<ValueDecl>, T>)
+    return getDeclContextOffset<OMPDeclarativeDirective<ValueDecl>>();
+  else if constexpr (std::is_base_of_v<ValueDecl, T>)
+    return getDeclContextOffset<ValueDecl>();
+  else if constexpr (std::is_base_of_v<NamedDecl, T>)
+    return getDeclContextOffset<NamedDecl>();
+  else
+    return getDeclContextOffset<Decl>();
+}
+
+constexpr std::array<uint8_t, Decl::lastDecl + 1>
+makeDeclToDeclContextOffsetTable() {
+  std::array<uint8_t, Decl::lastDecl + 1> Table{};
 #define DECL(NAME, BASE)
 #define DECL_CONTEXT(NAME)                                                     \
-  case Decl::NAME:                                                             \
-    return static_cast<NAME##Decl *>(const_cast<Decl *>(D));
+  Table[Decl::NAME] = getDeclContextOffsetForDecl<NAME##Decl>();
 #include "clang/AST/DeclNodes.inc"
-  default:
-    llvm_unreachable("a decl that inherits DeclContext isn't handled");
-  }
+  return Table;
 }
+} // namespace
+
+const std::array<uint8_t, Decl::lastDecl + 1> Decl::DeclToDeclContextOffset =
+    makeDeclToDeclContextOffsetTable();
 
 SourceLocation Decl::getBodyRBrace() const {
   // Special handling of FunctionDecl to avoid de-serializing the body from PCH.

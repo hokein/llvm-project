@@ -33,8 +33,10 @@
 #include "llvm/Support/PrettyStackTrace.h"
 #include "llvm/Support/VersionTuple.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <string>
 #include <type_traits>
@@ -1259,8 +1261,12 @@ public:
   }
 
   static bool classofKind(Kind K) { return true; }
-  static DeclContext *castToDeclContext(const Decl *);
-  static Decl *castFromDeclContext(const DeclContext *);
+  /// Byte offset from the Decl base subobject to the DeclContext base
+  /// subobject for each Decl::Kind (0 if the kind does not inherit from
+  /// DeclContext).
+  static const std::array<uint8_t, lastDecl + 1> DeclToDeclContextOffset;
+  static inline DeclContext *castToDeclContext(const Decl *);
+  static inline Decl *castFromDeclContext(const DeclContext *);
 
   void print(raw_ostream &Out, unsigned Indentation = 0,
              bool PrintInstantiation = false) const;
@@ -2812,6 +2818,19 @@ private:
 inline bool Decl::isTemplateParameter() const {
   return getKind() == TemplateTypeParm || getKind() == NonTypeTemplateParm ||
          getKind() == TemplateTemplateParm;
+}
+
+inline DeclContext *Decl::castToDeclContext(const Decl *D) {
+  unsigned Offset = DeclToDeclContextOffset[D->getKind()];
+  assert(Offset != 0 && "a decl that inherits DeclContext isn't handled");
+  return reinterpret_cast<DeclContext *>(reinterpret_cast<uintptr_t>(D) +
+                                         Offset);
+}
+
+inline Decl *Decl::castFromDeclContext(const DeclContext *D) {
+  unsigned Offset = DeclToDeclContextOffset[D->getDeclKind()];
+  assert(Offset != 0 && "a decl that inherits DeclContext isn't handled");
+  return reinterpret_cast<Decl *>(reinterpret_cast<uintptr_t>(D) - Offset);
 }
 
 // Specialization selected when ToTy is not a known subclass of DeclContext.
