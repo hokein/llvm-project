@@ -601,6 +601,11 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasFoundDecl : 1;
 
+    /// True if this member expression has non-empty DeclarationNameLoc info
+    /// stored as a trailing object.
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned HasDNLoc : 1;
+
     /// True if this member expression specified a template keyword
     /// and/or a template argument list explicitly, e.g., x->f<int>,
     /// x->template f, x->template f<int>.

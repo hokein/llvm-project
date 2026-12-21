@@ -1111,17 +1111,22 @@ void ASTStmtReader::VisitMemberExpr(MemberExpr *E) {
   CurrentUnpackingBits.emplace(Record.readInt());
   bool HasQualifier = CurrentUnpackingBits->getNextBit();
   bool HasFoundDecl = CurrentUnpackingBits->getNextBit();
+  bool HasDNLoc = CurrentUnpackingBits->getNextBit();
   bool HasTemplateInfo = CurrentUnpackingBits->getNextBit();
   unsigned NumTemplateArgs = Record.readInt();
 
-  E->Base = Record.readSubExpr();
-  E->MemberDecl = Record.readDeclAs<ValueDecl>();
-  E->MemberDNLoc = Record.readDeclarationNameLoc(E->MemberDecl->getDeclName());
-  E->MemberLoc = Record.readSourceLocation();
-  E->MemberExprBits.IsArrow = CurrentUnpackingBits->getNextBit();
   E->MemberExprBits.HasQualifier = HasQualifier;
   E->MemberExprBits.HasFoundDecl = HasFoundDecl;
+  E->MemberExprBits.HasDNLoc = HasDNLoc;
   E->MemberExprBits.HasTemplateKWAndArgsInfo = HasTemplateInfo;
+
+  E->Base = Record.readSubExpr();
+  E->MemberDecl = Record.readDeclAs<ValueDecl>();
+  if (HasDNLoc)
+    new (E->getTrailingObjects<DeclarationNameLoc>()) DeclarationNameLoc(
+        Record.readDeclarationNameLoc(E->MemberDecl->getDeclName()));
+  E->MemberLoc = Record.readSourceLocation();
+  E->MemberExprBits.IsArrow = CurrentUnpackingBits->getNextBit();
   E->MemberExprBits.HadMultipleCandidates = CurrentUnpackingBits->getNextBit();
   E->MemberExprBits.NonOdrUseReason =
       CurrentUnpackingBits->getNextBits(/*Width=*/2);
@@ -3443,9 +3448,10 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
       BitsUnpacker ExprMemberBits(Record[ASTStmtReader::NumExprFields]);
       bool HasQualifier = ExprMemberBits.getNextBit();
       bool HasFoundDecl = ExprMemberBits.getNextBit();
+      bool HasDNLoc = ExprMemberBits.getNextBit();
       bool HasTemplateInfo = ExprMemberBits.getNextBit();
       unsigned NumTemplateArgs = Record[ASTStmtReader::NumExprFields + 1];
-      S = MemberExpr::CreateEmpty(Context, HasQualifier, HasFoundDecl,
+      S = MemberExpr::CreateEmpty(Context, HasQualifier, HasFoundDecl, HasDNLoc,
                                   HasTemplateInfo, NumTemplateArgs);
       break;
     }

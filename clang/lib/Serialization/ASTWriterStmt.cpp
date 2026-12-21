@@ -1067,6 +1067,7 @@ void ASTStmtWriter::VisitMemberExpr(MemberExpr *E) {
 
   bool HasQualifier = E->hasQualifier();
   bool HasFoundDecl = E->hasFoundDecl();
+  bool HasDNLoc = E->hasDNLoc();
   bool HasTemplateInfo = E->hasTemplateKWAndArgsInfo();
   unsigned NumTemplateArgs = E->getNumTemplateArgs();
 
@@ -1075,13 +1076,15 @@ void ASTStmtWriter::VisitMemberExpr(MemberExpr *E) {
   CurrentPackingBits.updateBits();
   CurrentPackingBits.addBit(HasQualifier);
   CurrentPackingBits.addBit(HasFoundDecl);
+  CurrentPackingBits.addBit(HasDNLoc);
   CurrentPackingBits.addBit(HasTemplateInfo);
   Record.push_back(NumTemplateArgs);
 
   Record.AddStmt(E->getBase());
   Record.AddDeclRef(E->getMemberDecl());
-  Record.AddDeclarationNameLoc(E->MemberDNLoc,
-                               E->getMemberDecl()->getDeclName());
+  if (HasDNLoc)
+    Record.AddDeclarationNameLoc(E->getMemberDNLoc(),
+                                 E->getMemberDecl()->getDeclName());
   Record.AddSourceLocation(E->getMemberLoc());
   CurrentPackingBits.addBit(E->isArrow());
   CurrentPackingBits.addBit(E->hadMultipleCandidates());

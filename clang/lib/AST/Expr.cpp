@@ -1748,16 +1748,45 @@ UnaryExprOrTypeTraitExpr::UnaryExprOrTypeTraitExpr(
   setDependence(computeDependence(this));
 }
 
+static bool needsTrailingMemberDNLoc(DeclarationName Name,
+                                     const DeclarationNameLoc &DNLoc) {
+  switch (Name.getNameKind()) {
+  case DeclarationName::CXXConstructorName:
+  case DeclarationName::CXXDestructorName:
+  case DeclarationName::CXXConversionFunctionName:
+    return DNLoc.getNamedTypeInfo() != nullptr;
+  case DeclarationName::CXXOperatorName:
+    return DNLoc.getCXXOperatorNameBeginLoc().isValid() ||
+           DNLoc.getCXXOperatorNameEndLoc().isValid();
+  case DeclarationName::CXXLiteralOperatorName:
+    return DNLoc.getCXXLiteralOperatorNameLoc().isValid();
+  case DeclarationName::Identifier:
+  case DeclarationName::ObjCZeroArgSelector:
+  case DeclarationName::ObjCOneArgSelector:
+  case DeclarationName::ObjCMultiArgSelector:
+  case DeclarationName::CXXUsingDirective:
+  case DeclarationName::CXXDeductionGuideName:
+    return false;
+  }
+  llvm_unreachable("Unknown DeclarationName::NameKind");
+}
+
+static_assert(sizeof(MemberExpr) ==
+                  llvm::alignTo<alignof(Expr)>(sizeof(Expr) + sizeof(Stmt *) +
+                                               sizeof(ValueDecl *) +
+                                               sizeof(SourceLocation)),
+              "MemberExpr should not store DeclarationNameLoc inline");
+
 MemberExpr::MemberExpr(Expr *Base, bool IsArrow, SourceLocation OperatorLoc,
                        NestedNameSpecifierLoc QualifierLoc,
                        SourceLocation TemplateKWLoc, ValueDecl *MemberDecl,
                        DeclAccessPair FoundDecl,
-                       const DeclarationNameInfo &NameInfo,
+                       const DeclarationNameInfo &NameInfo, bool HasDNLoc,
                        const TemplateArgumentListInfo *TemplateArgs, QualType T,
                        ExprValueKind VK, ExprObjectKind OK,
                        NonOdrUseReason NOUR)
     : Expr(MemberExprClass, T, VK, OK), Base(Base), MemberDecl(MemberDecl),
-      MemberDNLoc(NameInfo.getInfo()), MemberLoc(NameInfo.getLoc()) {
+      MemberLoc(NameInfo.getLoc()) {
   assert(!NameInfo.getName() ||
          MemberDecl->getDeclName() == NameInfo.getName());
   MemberExprBits.IsArrow = IsArrow;
@@ -1765,6 +1794,7 @@ MemberExpr::MemberExpr(Expr *Base, bool IsArrow, SourceLocation OperatorLoc,
   MemberExprBits.HasFoundDecl =
       FoundDecl.getDecl() != MemberDecl ||
       FoundDecl.getAccess() != MemberDecl->getAccess();
+  MemberExprBits.HasDNLoc = HasDNLoc;
   MemberExprBits.HasTemplateKWAndArgsInfo =
       TemplateArgs || TemplateKWLoc.isValid();
   MemberExprBits.HadMultipleCandidates = false;
@@ -1776,6 +1806,9 @@ MemberExpr::MemberExpr(Expr *Base, bool IsArrow, SourceLocation OperatorLoc,
         NestedNameSpecifierLoc(QualifierLoc);
   if (hasFoundDecl())
     *getTrailingObjects<DeclAccessPair>() = FoundDecl;
+  if (hasDNLoc())
+    new (getTrailingObjects<DeclarationNameLoc>())
+        DeclarationNameLoc(NameInfo.getInfo());
   if (TemplateArgs) {
     getTrailingObjects<ASTTemplateKWAndArgsInfo>()->initializeFrom(
         TemplateKWLoc, *TemplateArgs,
@@ -1796,30 +1829,35 @@ MemberExpr *MemberExpr::Create(
   bool HasQualifier = QualifierLoc.hasQualifier();
   bool HasFoundDecl = FoundDecl.getDecl() != MemberDecl ||
                       FoundDecl.getAccess() != MemberDecl->getAccess();
+  bool HasDNLoc =
+      needsTrailingMemberDNLoc(MemberDecl->getDeclName(), NameInfo.getInfo());
   bool HasTemplateKWAndArgsInfo = TemplateArgs || TemplateKWLoc.isValid();
   std::size_t Size =
       totalSizeToAlloc<NestedNameSpecifierLoc, DeclAccessPair,
-                       ASTTemplateKWAndArgsInfo, TemplateArgumentLoc>(
-          HasQualifier, HasFoundDecl, HasTemplateKWAndArgsInfo,
+                       DeclarationNameLoc, ASTTemplateKWAndArgsInfo,
+                       TemplateArgumentLoc>(
+          HasQualifier, HasFoundDecl, HasDNLoc, HasTemplateKWAndArgsInfo,
           TemplateArgs ? TemplateArgs->size() : 0);
 
   void *Mem = C.Allocate(Size, alignof(MemberExpr));
   return new (Mem) MemberExpr(Base, IsArrow, OperatorLoc, QualifierLoc,
                               TemplateKWLoc, MemberDecl, FoundDecl, NameInfo,
-                              TemplateArgs, T, VK, OK, NOUR);
+                              HasDNLoc, TemplateArgs, T, VK, OK, NOUR);
 }
 
 MemberExpr *MemberExpr::CreateEmpty(const ASTContext &Context,
                                     bool HasQualifier, bool HasFoundDecl,
+                                    bool HasDNLoc,
                                     bool HasTemplateKWAndArgsInfo,
                                     unsigned NumTemplateArgs) {
   assert((!NumTemplateArgs || HasTemplateKWAndArgsInfo) &&
          "template args but no template arg info?");
   std::size_t Size =
       totalSizeToAlloc<NestedNameSpecifierLoc, DeclAccessPair,
-                       ASTTemplateKWAndArgsInfo, TemplateArgumentLoc>(
-          HasQualifier, HasFoundDecl, HasTemplateKWAndArgsInfo,
-          NumTemplateArgs);
+                       DeclarationNameLoc, ASTTemplateKWAndArgsInfo,
+                       TemplateArgumentLoc>(HasQualifier, HasFoundDecl,
+                                            HasDNLoc, HasTemplateKWAndArgsInfo,
+                                            NumTemplateArgs);
   void *Mem = Context.Allocate(Size, alignof(MemberExpr));
   return new (Mem) MemberExpr(EmptyShell());
 }
@@ -1846,11 +1884,12 @@ SourceLocation MemberExpr::getBeginLoc() const {
   return MemberLoc;
 }
 SourceLocation MemberExpr::getEndLoc() const {
-  SourceLocation EndLoc = getMemberNameInfo().getEndLoc();
   if (hasExplicitTemplateArgs())
-    EndLoc = getRAngleLoc();
-  else if (EndLoc.isInvalid())
-    EndLoc = getBase()->getEndLoc();
+    return getRAngleLoc();
+  SourceLocation EndLoc =
+      hasDNLoc() ? getMemberNameInfo().getEndLoc() : MemberLoc;
+  if (EndLoc.isInvalid())
+    return getBase()->getEndLoc();
   return EndLoc;
 }
 

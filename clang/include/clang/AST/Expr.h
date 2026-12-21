@@ -3432,9 +3432,9 @@ public:
 ///
 class MemberExpr final
     : public Expr,
-      private llvm::TrailingObjects<MemberExpr, NestedNameSpecifierLoc,
-                                    DeclAccessPair, ASTTemplateKWAndArgsInfo,
-                                    TemplateArgumentLoc> {
+      private llvm::TrailingObjects<
+          MemberExpr, NestedNameSpecifierLoc, DeclAccessPair,
+          DeclarationNameLoc, ASTTemplateKWAndArgsInfo, TemplateArgumentLoc> {
   friend class ASTReader;
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
@@ -3448,10 +3448,6 @@ class MemberExpr final
   /// In X.F, this is the decl referenced by F.
   ValueDecl *MemberDecl;
 
-  /// MemberDNLoc - Provides source/type location info for the
-  /// declaration name embedded in MemberDecl.
-  DeclarationNameLoc MemberDNLoc;
-
   /// MemberLoc - This is the location of the member name.
   SourceLocation MemberLoc;
 
@@ -3463,11 +3459,22 @@ class MemberExpr final
     return hasFoundDecl();
   }
 
+  size_t numTrailingObjects(OverloadToken<DeclarationNameLoc>) const {
+    return hasDNLoc();
+  }
+
   size_t numTrailingObjects(OverloadToken<ASTTemplateKWAndArgsInfo>) const {
     return hasTemplateKWAndArgsInfo();
   }
 
   bool hasFoundDecl() const { return MemberExprBits.HasFoundDecl; }
+
+  bool hasDNLoc() const { return MemberExprBits.HasDNLoc; }
+
+  DeclarationNameLoc getMemberDNLoc() const {
+    return hasDNLoc() ? *getTrailingObjects<DeclarationNameLoc>()
+                      : DeclarationNameLoc();
+  }
 
   bool hasTemplateKWAndArgsInfo() const {
     return MemberExprBits.HasTemplateKWAndArgsInfo;
@@ -3476,7 +3483,7 @@ class MemberExpr final
   MemberExpr(Expr *Base, bool IsArrow, SourceLocation OperatorLoc,
              NestedNameSpecifierLoc QualifierLoc, SourceLocation TemplateKWLoc,
              ValueDecl *MemberDecl, DeclAccessPair FoundDecl,
-             const DeclarationNameInfo &NameInfo,
+             const DeclarationNameInfo &NameInfo, bool HasDNLoc,
              const TemplateArgumentListInfo *TemplateArgs, QualType T,
              ExprValueKind VK, ExprObjectKind OK, NonOdrUseReason NOUR);
   MemberExpr(EmptyShell Empty)
@@ -3506,7 +3513,7 @@ public:
   }
 
   static MemberExpr *CreateEmpty(const ASTContext &Context, bool HasQualifier,
-                                 bool HasFoundDecl,
+                                 bool HasFoundDecl, bool HasDNLoc,
                                  bool HasTemplateKWAndArgsInfo,
                                  unsigned NumTemplateArgs);
 
@@ -3612,8 +3619,8 @@ public:
 
   /// Retrieve the member declaration name info.
   DeclarationNameInfo getMemberNameInfo() const {
-    return DeclarationNameInfo(MemberDecl->getDeclName(),
-                               MemberLoc, MemberDNLoc);
+    return DeclarationNameInfo(MemberDecl->getDeclName(), MemberLoc,
+                               getMemberDNLoc());
   }
 
   SourceLocation getOperatorLoc() const { return MemberExprBits.OperatorLoc; }
