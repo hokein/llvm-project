@@ -409,6 +409,12 @@ class ASTContext : public RefCountedBase<ASTContext> {
   mutable llvm::DenseSet<const FunctionDecl *> DestroyingOperatorDeletes;
   mutable llvm::DenseSet<const FunctionDecl *> TypeAwareOperatorNewAndDeletes;
 
+  /// Mapping from explicitly defaulted FunctionDecls to the source location of
+  /// their 'default' keyword. Stored out-of-line to avoid inflating every
+  /// FunctionDecl.
+  mutable llvm::DenseMap<const FunctionDecl *, SourceLocation>
+      FunctionDefaultLocs;
+
   /// Global and array operators delete are only required for MSVC deleting
   /// destructors support. Store them here to avoid keeping 4 pointers that are
   /// not always used in each redeclaration of the destructor.
@@ -3781,6 +3787,8 @@ public:
   void setIsTypeAwareOperatorNewOrDelete(const FunctionDecl *FD,
                                          bool IsTypeAware);
   bool isTypeAwareOperatorNewOrDelete(const FunctionDecl *FD) const;
+  void setFunctionDefaultLoc(const FunctionDecl *FD, SourceLocation Loc);
+  SourceLocation getFunctionDefaultLoc(const FunctionDecl *FD) const;
 
   enum OperatorDeleteKind { Regular, GlobalRegular, Array, ArrayGlobal };
 

@@ -3653,6 +3653,16 @@ void FunctionDecl::setIsTypeAwareOperatorNewOrDelete(bool IsTypeAware) {
   getASTContext().setIsTypeAwareOperatorNewOrDelete(this, IsTypeAware);
 }
 
+SourceLocation FunctionDecl::getDefaultLocSlow() const {
+  return getASTContext().getFunctionDefaultLoc(this);
+}
+
+void FunctionDecl::setDefaultLoc(SourceLocation NewLoc) {
+  assert((NewLoc.isInvalid() || isExplicitlyDefaulted()) &&
+         "Can't set default loc if function isn't explicitly defaulted");
+  getASTContext().setFunctionDefaultLoc(this, NewLoc);
+}
+
 UsualDeleteParams FunctionDecl::getUsualDeleteParams() const {
   UsualDeleteParams Params;
 

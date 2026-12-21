@@ -14218,6 +14218,21 @@ bool ASTContext::isTypeAwareOperatorNewOrDelete(const FunctionDecl *FD) const {
   return TypeAwareOperatorNewAndDeletes.contains(FD->getCanonicalDecl());
 }
 
+void ASTContext::setFunctionDefaultLoc(const FunctionDecl *FD,
+                                       SourceLocation Loc) {
+  if (Loc.isInvalid()) {
+    if (!FunctionDefaultLocs.empty())
+      FunctionDefaultLocs.erase(FD);
+    return;
+  }
+  FunctionDefaultLocs[FD] = Loc;
+}
+
+SourceLocation ASTContext::getFunctionDefaultLoc(const FunctionDecl *FD) const {
+  auto I = FunctionDefaultLocs.find(FD);
+  return I != FunctionDefaultLocs.end() ? I->second : SourceLocation();
+}
+
 void ASTContext::addOperatorDeleteForVDtor(const CXXDestructorDecl *Dtor,
                                            FunctionDecl *OperatorDelete,
                                            OperatorDeleteKind K) const {

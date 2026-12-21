@@ -2239,8 +2239,6 @@ private:
   /// EndRangeLoc.
   SourceLocation EndRangeLoc;
 
-  SourceLocation DefaultKWLoc;
-
   /// The template or declaration that this declaration
   /// describes or was instantiated from, respectively.
   ///
@@ -2569,15 +2567,15 @@ public:
   }
 
   SourceLocation getDefaultLoc() const {
-    return isExplicitlyDefaulted() ? DefaultKWLoc : SourceLocation();
+    return isExplicitlyDefaulted() ? getDefaultLocSlow() : SourceLocation();
   }
 
-  void setDefaultLoc(SourceLocation NewLoc) {
-    assert((NewLoc.isInvalid() || isExplicitlyDefaulted()) &&
-           "Can't set default loc is function isn't explicitly defaulted");
-    DefaultKWLoc = NewLoc;
-  }
+  void setDefaultLoc(SourceLocation NewLoc);
 
+private:
+  SourceLocation getDefaultLocSlow() const;
+
+public:
   /// True if this method is user-declared and was not
   /// deleted or defaulted on its first declaration.
   bool isUserProvided() const {
