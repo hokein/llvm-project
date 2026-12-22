@@ -2144,11 +2144,8 @@ static bool MoveUpTranslationUnitIncludeHierarchy(FileIDAndOffset &Loc,
 /// for isBeforeInTranslationUnit.
 InBeforeInTUCacheEntry &SourceManager::getInBeforeInTUCache(FileID LFID,
                                                             FileID RFID) const {
-  // This is a magic number for limiting the cache size.  It was experimentally
-  // derived from a small Objective-C project (where the cache filled
-  // out to ~250 items).  We can make it larger if necessary.
-  // FIXME: this is almost certainly full these days. Use an LRU cache?
-  enum { MagicCacheSize = 300 };
+  // Limit the cache size to avoid unbounded memory growth in extreme TUs.
+  enum { MagicCacheSize = 4096 };
   IsBeforeInTUCacheKey Key(LFID, RFID);
 
   // If the cache size isn't too large, do a lookup and if necessary default
