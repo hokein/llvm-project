@@ -1433,6 +1433,9 @@ struct PresumedFileInfo {
 
   explicit operator bool() const { return SLoc != nullptr; }
   const FileInfo &getFile() const { return SLoc->getFile(); }
+  SrcMgr::CharacteristicKind getFileCharacteristic() const {
+    return Line ? Line->FileKind : getFile().getFileCharacteristic();
+  }
 };
 } // namespace
 
@@ -1472,8 +1475,7 @@ SourceManager::getFileCharacteristic(SourceLocation Loc) const {
   PresumedFileInfo Info = resolvePresumedFile(*this, LineTable.get(), Loc);
   if (!Info)
     return C_User;
-  return Info.Line ? Info.Line->FileKind
-                   : Info.getFile().getFileCharacteristic();
+  return Info.getFileCharacteristic();
 }
 
 /// Return the filename or buffer identifier of the buffer the location is in.
@@ -1501,13 +1503,38 @@ static StringRef getFilenameForContentCache(const SourceManager &SM,
   return StringRef();
 }
 
+static StringRef getFilenameForPresumedFile(const SourceManager &SM,
+                                            const LineTableInfo *LineTable,
+                                            const PresumedFileInfo &Info) {
+  if (Info.Line && Info.Line->FilenameID != -1)
+    return LineTable->getFilename(Info.Line->FilenameID);
+  return getFilenameForContentCache(SM, Info.getFile().getContentCache());
+}
+
 StringRef SourceManager::getPresumedFilename(SourceLocation Loc) const {
   PresumedFileInfo Info = resolvePresumedFile(*this, LineTable.get(), Loc);
   if (!Info)
     return StringRef();
-  if (Info.Line && Info.Line->FilenameID != -1)
-    return LineTable->getFilename(Info.Line->FilenameID);
-  return getFilenameForContentCache(*this, Info.getFile().getContentCache());
+  return getFilenameForPresumedFile(*this, LineTable.get(), Info);
+}
+
+bool SourceManager::isInSystemMacro(SourceLocation Loc) const {
+  // Walk up through any levels of token pasting, whose spelling locations
+  // reside in the scratch space buffer.
+  while (Loc.isMacroID()) {
+    SourceLocation SpellLoc = getSpellingLoc(Loc);
+    PresumedFileInfo Info =
+        resolvePresumedFile(*this, LineTable.get(), SpellLoc);
+    if (!Info)
+      return false;
+    if (getFilenameForPresumedFile(*this, LineTable.get(), Info) !=
+        "<scratch space>")
+      return isSystem(Info.getFileCharacteristic());
+
+    Loc = getImmediateMacroCallerLoc(Loc);
+  }
+
+  return false;
 }
 
 /// getPresumedLoc - This method returns the "presumed" location of a

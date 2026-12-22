@@ -1550,22 +1550,7 @@ public:
   }
 
   /// Returns whether \p Loc is expanded from a macro in a system header.
-  bool isInSystemMacro(SourceLocation loc) const {
-    if (!loc.isMacroID())
-      return false;
-
-    // This happens when the macro is the result of a paste, in that case
-    // its spelling is the scratch memory, so we take the parent context.
-    // There can be several level of token pasting.
-    if (isWrittenInScratchSpace(getSpellingLoc(loc))) {
-      do {
-        loc = getImmediateMacroCallerLoc(loc);
-      } while (isWrittenInScratchSpace(getSpellingLoc(loc)));
-      return isInSystemMacro(loc);
-    }
-
-    return isInSystemHeader(getSpellingLoc(loc));
-  }
+  bool isInSystemMacro(SourceLocation Loc) const;
 
   /// The size of the SLocEntry that \p FID represents.
   unsigned getFileIDSize(FileID FID) const;
