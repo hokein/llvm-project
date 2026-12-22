@@ -1568,12 +1568,21 @@ static StringRef getFilenameForContentCache(const SourceManager &SM,
   return StringRef();
 }
 
-StringRef SourceManager::getPresumedFilename(SourceLocation Loc) const {
+StringRef SourceManager::getPresumedFilename(SourceLocation Loc,
+                                             FileID *PresumedFID) const {
   PresumedFileInfo Info = resolvePresumedFile(*this, LineTable.get(), Loc);
-  if (!Info)
+  if (!Info) {
+    if (PresumedFID)
+      *PresumedFID = FileID();
     return StringRef();
-  if (Info.Line && Info.Line->FilenameID != -1)
+  }
+  if (Info.Line && Info.Line->FilenameID != -1) {
+    if (PresumedFID)
+      *PresumedFID = FileID::get(0);
     return LineTable->getFilename(Info.Line->FilenameID);
+  }
+  if (PresumedFID)
+    *PresumedFID = Info.FID;
   return getFilenameForContentCache(*this, Info.getFile().getContentCache());
 }
 

@@ -372,7 +372,8 @@ void CGDebugInfo::setLocation(SourceLocation Loc) {
     CurLocLine = PCLoc.getLine();
     if (CGM.getCodeGenOpts().DebugColumnInfo)
       CurLocColumn = PCLoc.getColumn();
-    CurLocFile = getOrCreateFile(CurLoc);
+    CurLocFile =
+        getOrCreateFile(PCLoc.getFilename(), PCLoc.getFileID(), CurLoc);
   }
 
   // If we've changed files in the middle of a lexical scope go ahead
@@ -607,10 +608,9 @@ std::optional<StringRef> CGDebugInfo::getSource(const SourceManager &SM,
   return Source;
 }
 
-llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
+llvm::DIFile *CGDebugInfo::getOrCreateFile(StringRef FileName, FileID FID,
+                                           SourceLocation Loc) {
   SourceManager &SM = CGM.getContext().getSourceManager();
-  StringRef FileName;
-  FileID FID;
   std::optional<llvm::DIFile::ChecksumInfo<StringRef>> CSInfo;
 
   if (Loc.isInvalid()) {
@@ -619,20 +619,8 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
     // with an absolute path.
     FileName = TheCU->getFile()->getFilename();
     CSInfo = TheCU->getFile()->getChecksum();
-  } else {
-    Loc = getMacroDebugLoc(CGM, Loc);
-    if (Loc == CurLoc && CurLocFile)
-      return CurLocFile;
-
-    PresumedLoc PLoc = SM.getPresumedLoc(Loc);
-    FileName = PLoc.getFilename();
-
-    if (FileName.empty()) {
-      FileName = TheCU->getFile()->getFilename();
-    } else {
-      FileName = PLoc.getFilename();
-    }
-    FID = PLoc.getFileID();
+  } else if (FileName.empty()) {
+    FileName = TheCU->getFile()->getFilename();
   }
 
   // Cache the results.
@@ -650,7 +638,7 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
     CSInfo = TheCU->getFile()->getChecksum();
   if (!CSInfo) {
     std::optional<llvm::DIFile::ChecksumKind> CSKind =
-      computeChecksum(FID, Checksum);
+        computeChecksum(FID, Checksum);
     if (CSKind)
       CSInfo.emplace(*CSKind, Checksum);
   }
@@ -660,6 +648,20 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
   if (Loc.isValid())
     recordDIFileSource(F, FID);
   return F;
+}
+
+llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
+  if (Loc.isInvalid())
+    return getOrCreateFile(StringRef(), FileID(), Loc);
+
+  Loc = getMacroDebugLoc(CGM, Loc);
+  if (Loc == CurLoc && CurLocFile)
+    return CurLocFile;
+
+  SourceManager &SM = CGM.getContext().getSourceManager();
+  FileID FID;
+  StringRef FileName = SM.getPresumedFilename(Loc, &FID);
+  return getOrCreateFile(FileName, FID, Loc);
 }
 
 void CGDebugInfo::recordDIFileSource(const llvm::DIFile *F, FileID FID) {
@@ -744,7 +746,7 @@ unsigned CGDebugInfo::getLineNumber(SourceLocation Loc) {
   SourceLocation DebugLoc = getMacroDebugLoc(CGM, Loc);
   if (DebugLoc == CurLoc)
     return CurLocLine;
-  return SM.getPresumedLoc(DebugLoc).getLine();
+  return SM.getPresumedLineNumber(DebugLoc);
 }
 
 unsigned CGDebugInfo::getColumnNumber(SourceLocation Loc) {
@@ -759,8 +761,7 @@ unsigned CGDebugInfo::getColumnNumber(SourceLocation Loc) {
   SourceLocation DebugLoc = Loc.isValid() ? getMacroDebugLoc(CGM, Loc) : CurLoc;
   if (DebugLoc == CurLoc)
     return CurLocColumn;
-  PresumedLoc PLoc = SM.getPresumedLoc(DebugLoc);
-  return PLoc.isValid() ? PLoc.getColumn() : 0;
+  return SM.getPresumedColumnNumber(DebugLoc);
 }
 
 StringRef CGDebugInfo::getCurrentDirname() {

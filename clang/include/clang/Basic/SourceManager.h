@@ -1469,6 +1469,13 @@ public:
   /// considered to be from a system header.
   SrcMgr::CharacteristicKind getFileCharacteristic(SourceLocation Loc) const;
 
+  /// Returns the presumed filename for \p Loc, taking \#line directives into
+  /// account, without computing line or column numbers. If \p PresumedFID is
+  /// non-null, sets it to the presumed FileID (or an invalid FileID if a
+  /// \#line directive overrode the filename).
+  StringRef getPresumedFilename(SourceLocation Loc,
+                                FileID *PresumedFID = nullptr) const;
+
   /// Returns the "presumed" location of a SourceLocation specifies.
   ///
   /// A "presumed location" can be modified by \#line or GNU line marker
@@ -1976,7 +1983,6 @@ private:
   SourceLocation getSpellingLocSlowCase(SourceLocation Loc) const;
   SourceLocation getFileLocSlowCase(SourceLocation Loc,
                                     unsigned MaxDepth) const;
-  StringRef getPresumedFilename(SourceLocation Loc) const;
 
   /// A chunk of a macro argument expansion that was spelled in the file whose
   /// macro argument cache is being computed: \c Length bytes at
