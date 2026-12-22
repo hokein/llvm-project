@@ -91,11 +91,19 @@ class LineTableInfo {
   /// at which they occur in the file).
   std::map<FileID, std::vector<LineEntry>> LineEntries;
 
+  /// One-entry cache for FindNearestLineEntry.
+  FileID LastQueriedFID;
+  const std::vector<LineEntry> *LastQueriedEntries = nullptr;
+  unsigned LastQueriedIndex = 0;
+
 public:
   void clear() {
     FilenameIDs.clear();
     FilenamesByID.clear();
     LineEntries.clear();
+    LastQueriedFID = FileID();
+    LastQueriedEntries = nullptr;
+    LastQueriedIndex = 0;
   }
 
   unsigned getLineTableFilenameID(StringRef Str);

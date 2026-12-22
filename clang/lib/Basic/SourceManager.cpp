@@ -243,25 +243,50 @@ void LineTableInfo::AddLineNote(FileID FID, unsigned Offset, unsigned LineNo,
 
   Entries.push_back(LineEntry::get(Offset, LineNo, FilenameID, FileKind,
                                    IncludeOffset));
+  LastQueriedFID = FileID();
+  LastQueriedEntries = nullptr;
 }
 
 /// FindNearestLineEntry - Find the line entry nearest to FID that is before
 /// it.  If there is no line entry before Offset in FID, return null.
 const LineEntry *LineTableInfo::FindNearestLineEntry(FileID FID,
                                                      unsigned Offset) {
-  const std::vector<LineEntry> &Entries = LineEntries[FID];
+  const std::vector<LineEntry> *EntriesPtr;
+  if (FID == LastQueriedFID && LastQueriedEntries) {
+    EntriesPtr = LastQueriedEntries;
+    if (LastQueriedIndex < EntriesPtr->size() &&
+        (*EntriesPtr)[LastQueriedIndex].FileOffset <= Offset &&
+        (LastQueriedIndex + 1 == EntriesPtr->size() ||
+         Offset < (*EntriesPtr)[LastQueriedIndex + 1].FileOffset))
+      return &(*EntriesPtr)[LastQueriedIndex];
+  } else {
+    auto It = LineEntries.find(FID);
+    assert(It != LineEntries.end() &&
+           "No #line entries for this FID after all!");
+    EntriesPtr = &It->second;
+    LastQueriedFID = FID;
+    LastQueriedEntries = EntriesPtr;
+  }
+
+  const std::vector<LineEntry> &Entries = *EntriesPtr;
   assert(!Entries.empty() && "No #line entries for this FID after all!");
 
   // It is very common for the query to be after the last #line, check this
   // first.
-  if (Entries.back().FileOffset <= Offset)
+  if (Entries.back().FileOffset <= Offset) {
+    LastQueriedIndex = Entries.size() - 1;
     return &Entries.back();
+  }
 
   // Do a binary search to find the maximal element that is still before Offset.
   std::vector<LineEntry>::const_iterator I = llvm::upper_bound(Entries, Offset);
-  if (I == Entries.begin())
+  if (I == Entries.begin()) {
+    LastQueriedIndex = Entries.size();
     return nullptr;
-  return &*--I;
+  }
+  --I;
+  LastQueriedIndex = I - Entries.begin();
+  return &*I;
 }
 
 /// Add a new line entry that has already been encoded into
@@ -269,6 +294,8 @@ const LineEntry *LineTableInfo::FindNearestLineEntry(FileID FID,
 void LineTableInfo::AddEntry(FileID FID,
                              const std::vector<LineEntry> &Entries) {
   LineEntries[FID] = Entries;
+  LastQueriedFID = FileID();
+  LastQueriedEntries = nullptr;
 }
 
 /// getLineTableFilenameID - Return the uniqued ID for the specified filename.
