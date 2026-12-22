@@ -1371,43 +1371,57 @@ unsigned SourceManager::getLineNumber(FileID FID, unsigned FilePos,
   //
   // If someone gives me a test case where this matters, and I will do it! - DWD
 
-  // If the previous query was to the same file, we know both the file pos from
-  // that query and the line number returned.  This allows us to narrow the
-  // search space from the entire file to something near the match.
-  if (LastLineNoFileIDQuery == FID) {
-    if (QueriedFilePos >= LastLineNoFilePos) {
-      // FIXME: Potential overflow?
-      SourceLineCache = SourceLineCache+LastLineNoResult-1;
+  // If the previous query was to the same file, we know the line number
+  // returned previously. Check the cached line and immediately adjacent lines
+  // in O(1), and otherwise narrow the binary search range around the hint.
+  if (LastLineNoFileIDQuery == FID && LastLineNoResult > 0) {
+    const unsigned *CachedEnd = SourceLineCacheStart + LastLineNoResult;
+    if (CachedEnd[-1] < QueriedFilePos) {
+      if (CachedEnd == SourceLineCacheEnd || QueriedFilePos <= *CachedEnd)
+        return LastLineNoResult;
+      if (CachedEnd + 1 == SourceLineCacheEnd || QueriedFilePos <= CachedEnd[1])
+        return ++LastLineNoResult;
+
+      SourceLineCache = CachedEnd + 1;
 
       // The query is likely to be nearby the previous one.  Here we check to
       // see if it is within 5, 10 or 20 lines.  It can be far away in cases
       // where big comment blocks and vertical whitespace eat up lines but
       // contribute no tokens.
-      if (SourceLineCache+5 < SourceLineCacheEnd) {
+      if (SourceLineCache + 5 < SourceLineCacheEnd) {
         if (SourceLineCache[5] > QueriedFilePos)
-          SourceLineCacheEnd = SourceLineCache+5;
-        else if (SourceLineCache+10 < SourceLineCacheEnd) {
+          SourceLineCacheEnd = SourceLineCache + 5;
+        else if (SourceLineCache + 10 < SourceLineCacheEnd) {
           if (SourceLineCache[10] > QueriedFilePos)
-            SourceLineCacheEnd = SourceLineCache+10;
-          else if (SourceLineCache+20 < SourceLineCacheEnd) {
+            SourceLineCacheEnd = SourceLineCache + 10;
+          else if (SourceLineCache + 20 < SourceLineCacheEnd) {
             if (SourceLineCache[20] > QueriedFilePos)
-              SourceLineCacheEnd = SourceLineCache+20;
+              SourceLineCacheEnd = SourceLineCache + 20;
           }
         }
       }
     } else {
-      if (LastLineNoResult < Content->SourceLineCache.size())
-        SourceLineCacheEnd = SourceLineCache+LastLineNoResult+1;
+      // QueriedFilePos <= CachedEnd[-1], so the result is < LastLineNoResult.
+      SourceLineCacheEnd = CachedEnd - 1;
+      if (SourceLineCacheEnd > SourceLineCacheStart) {
+        if (SourceLineCacheEnd[-1] < QueriedFilePos)
+          return --LastLineNoResult;
+        if (SourceLineCacheEnd - SourceLineCacheStart > 5 &&
+            SourceLineCacheEnd[-5] < QueriedFilePos)
+          SourceLineCache = SourceLineCacheEnd - 4;
+        else if (SourceLineCacheEnd - SourceLineCacheStart > 20 &&
+                 SourceLineCacheEnd[-20] < QueriedFilePos)
+          SourceLineCache = SourceLineCacheEnd - 19;
+      }
     }
   }
 
   const unsigned *Pos =
       std::lower_bound(SourceLineCache, SourceLineCacheEnd, QueriedFilePos);
-  unsigned LineNo = Pos-SourceLineCacheStart;
+  unsigned LineNo = Pos - SourceLineCacheStart;
 
   LastLineNoFileIDQuery = FID;
   LastLineNoContentCache = Content;
-  LastLineNoFilePos = QueriedFilePos;
   LastLineNoResult = LineNo;
   return LineNo;
 }
