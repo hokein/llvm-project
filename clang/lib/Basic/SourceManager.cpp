@@ -1236,9 +1236,15 @@ unsigned SourceManager::getColumnNumber(SourceLocation Loc,
 
 unsigned SourceManager::getPresumedColumnNumber(SourceLocation Loc,
                                                 bool *Invalid) const {
-  PresumedLoc PLoc = getPresumedLoc(Loc);
-  if (isInvalid(PLoc, Invalid)) return 0;
-  return PLoc.getColumn();
+  if (isInvalid(Loc, Invalid))
+    return 0;
+  // Column numbers are not affected by #line directives.
+  FileIDAndOffset LocInfo = getDecomposedExpansionLoc(Loc);
+  bool MyInvalid = false;
+  unsigned ColNo = getColumnNumber(LocInfo.first, LocInfo.second, &MyInvalid);
+  if (Invalid)
+    *Invalid = MyInvalid;
+  return MyInvalid ? 0 : ColNo;
 }
 
 // Check if multi-byte word x has bytes between m and n, included. This may also
@@ -1449,15 +1455,10 @@ unsigned SourceManager::getLineNumber(SourceLocation Loc, bool *Invalid) const {
   return getLineNumber(LocInfo.first, LocInfo.second);
 }
 
-unsigned SourceManager::getPresumedLineNumber(SourceLocation Loc,
-                                              bool *Invalid) const {
-  PresumedLoc PLoc = getPresumedLoc(Loc);
-  if (isInvalid(PLoc, Invalid)) return 0;
-  return PLoc.getLine();
-}
-
 namespace {
 struct PresumedFileInfo {
+  FileID FID;
+  unsigned Offset = 0;
   const SLocEntry *SLoc = nullptr;
   const LineEntry *Line = nullptr;
 
@@ -1473,19 +1474,55 @@ static PresumedFileInfo resolvePresumedFile(const SourceManager &SM,
     return {};
 
   // Presumed locations are always for expansion points.
-  Loc = SM.getExpansionLoc(Loc);
-  FileID FID = SM.getFileID(Loc);
+  FileIDAndOffset LocInfo = SM.getDecomposedExpansionLoc(Loc);
   bool Invalid = false;
-  const SLocEntry &Entry = SM.getSLocEntry(FID, &Invalid);
+  const SLocEntry &Entry = SM.getSLocEntry(LocInfo.first, &Invalid);
   if (Invalid || !Entry.isFile())
     return {};
 
   const LineEntry *Line = nullptr;
   if (Entry.getFile().hasLineDirectives()) {
     assert(LineTable && "Can't have linetable entries without a LineTable!");
-    Line = LineTable->FindNearestLineEntry(FID, SM.getFileOffset(Loc));
+    Line = LineTable->FindNearestLineEntry(LocInfo.first, LocInfo.second);
   }
-  return {&Entry, Line};
+  return {LocInfo.first, LocInfo.second, &Entry, Line};
+}
+
+static unsigned applyLineEntryToLineNumber(const SourceManager &SM, FileID FID,
+                                           unsigned LineNo,
+                                           const LineEntry &LineEnt) {
+  // Use the line number specified by the LineEntry.  This line number may
+  // be multiple lines down from the line entry.  Add the difference in
+  // physical line numbers from the query point and the line marker to the
+  // total.
+  unsigned MarkerLineNo = SM.getLineNumber(FID, LineEnt.FileOffset);
+  // Compute in int64_t and clamp to unsigned to avoid wraparound on
+  // extreme #line directives; presumed line numbers saturate at UINT_MAX.
+  int64_t PresumedLineNo =
+      int64_t{LineEnt.LineNo} + int64_t{LineNo} - int64_t{MarkerLineNo} - 1;
+  return static_cast<unsigned>(std::clamp<int64_t>(
+      PresumedLineNo, 0, std::numeric_limits<unsigned>::max()));
+}
+
+unsigned SourceManager::getPresumedLineNumber(SourceLocation Loc,
+                                              bool *Invalid) const {
+  PresumedFileInfo Info = resolvePresumedFile(*this, LineTable.get(), Loc);
+  if (!Info) {
+    if (Invalid)
+      *Invalid = true;
+    return 0;
+  }
+
+  bool MyInvalid = false;
+  unsigned LineNo = getLineNumber(Info.FID, Info.Offset, &MyInvalid);
+  if (Invalid)
+    *Invalid = MyInvalid;
+  if (MyInvalid)
+    return 0;
+
+  if (Info.Line)
+    LineNo = applyLineEntryToLineNumber(*this, Info.FID, LineNo, *Info.Line);
+  return LineNo;
 }
 
 /// getFileCharacteristic - return the file characteristic of the specified
@@ -1589,17 +1626,7 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
         FID = FileID::get(0);
       }
 
-      // Use the line number specified by the LineEntry.  This line number may
-      // be multiple lines down from the line entry.  Add the difference in
-      // physical line numbers from the query point and the line marker to the
-      // total.
-      unsigned MarkerLineNo = getLineNumber(LocInfo.first, Entry->FileOffset);
-      // Compute in int64_t and clamp to unsigned to avoid wraparound on
-      // extreme #line directives; presumed line numbers saturate at UINT_MAX.
-      int64_t PresumedLineNo =
-          int64_t{Entry->LineNo} + int64_t{LineNo} - int64_t{MarkerLineNo} - 1;
-      LineNo = static_cast<unsigned>(std::clamp<int64_t>(
-          PresumedLineNo, 0, std::numeric_limits<unsigned>::max()));
+      LineNo = applyLineEntryToLineNumber(*this, LocInfo.first, LineNo, *Entry);
 
       // Note that column numbers are not molested by line markers.
 
