@@ -864,10 +864,26 @@ FileID SourceManager::getFileIDLocal(SourceLocation::UIntTy SLocOffset) const {
   // upper bound of the search range.
   unsigned GreaterIndex = LocalLocOffsetTable.size();
   // Use the LastFileIDLookup to prune the search space.
-  if (LastLookupStartOffset < SLocOffset)
+  if (LastLookupStartOffset < SLocOffset) {
     LessIndex = LastFileIDLookup.ID;
-  else
+    // Fast-path stepping forward to the immediately following FileID (common
+    // during sequential AST / Sema / CodeGen traversals).
+    unsigned NextID = LessIndex + 1;
+    if (NextID < GreaterIndex && LocalLocOffsetTable[NextID] <= SLocOffset) {
+      SourceLocation::UIntTy NextEnd = NextID + 1 >= GreaterIndex
+                                           ? NextLocalOffset
+                                           : LocalLocOffsetTable[NextID + 1];
+      if (SLocOffset < NextEnd) {
+        LastLookupStartOffset = LocalLocOffsetTable[NextID];
+        LastLookupEndOffset = NextEnd;
+        ++NumLinearScans;
+        return LastFileIDLookup = FileID::get(int(NextID));
+      }
+      LessIndex = NextID + 1;
+    }
+  } else {
     GreaterIndex = LastFileIDLookup.ID;
+  }
 
   // Find the FileID that contains this.
   unsigned NumProbes = 0;
