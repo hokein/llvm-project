@@ -826,12 +826,6 @@ FileID SourceManager::getFileIDSlow(SourceLocation::UIntTy SLocOffset) const {
   if (!SLocOffset)
     return FileID::get(0);
 
-  // Check the remaining entries of our small MRU cache before falling back to
-  // local table scans or external module lookups.
-  if (const FileIDMRUCache::Entry *Hit =
-          FileIDCache.lookupSecondary(SLocOffset))
-    return Hit->FID;
-
   // Now it is time to search for the correct file. See where the SLocOffset
   // sits in the global view and consult local or loaded buffers for it.
   if (SLocOffset < NextLocalOffset)
