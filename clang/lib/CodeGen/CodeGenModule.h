@@ -700,6 +700,18 @@ private:
 
   std::unique_ptr<SanitizerMetadata> SanitizerMD;
 
+  /// Cached masks of sanitizers with fun/src/mainfile rules in NoSanitizeList,
+  /// plus cached mainfile ignore results for this translation unit.
+  SanitizerMask NoSanitizeFunMask;
+  SanitizerMask NoSanitizeSrcMask;
+  SanitizerMask NoSanitizeMainFileMask;
+  mutable SanitizerMask MainFileNoSanitizeQueried;
+  mutable SanitizerMask MainFileNoSanitizeIgnored;
+
+  SanitizerMask getMainFileNoSanitizeMask(SanitizerMask Mask) const;
+  bool isMainFileInNoSanitizeList(SanitizerMask Kind,
+                                  StringRef Category = StringRef()) const;
+
   llvm::MapVector<const Decl *, bool> DeferredEmptyCoverageMappingDecls;
 
   std::unique_ptr<CoverageMappingModuleGen> CoverageMapping;
@@ -1632,6 +1644,9 @@ public:
 
   bool isInNoSanitizeList(SanitizerMask Kind, llvm::Function *Fn,
                           SourceLocation Loc) const;
+
+  SanitizerMask getNoSanitizeMask(SanitizerMask Mask, llvm::Function *Fn,
+                                  SourceLocation Loc) const;
 
   bool isInNoSanitizeList(SanitizerMask Kind, llvm::GlobalVariable *GV,
                           SourceLocation Loc, QualType Ty,

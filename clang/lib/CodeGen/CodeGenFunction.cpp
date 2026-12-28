@@ -785,17 +785,8 @@ void CodeGenFunction::StartFunction(GlobalDecl GD, QualType RetTy,
 
   // If this function is ignored for any of the enabled sanitizers,
   // disable the sanitizer for the function.
-  do {
-#define SANITIZER(NAME, ID)                                                    \
-  if (SanOpts.empty())                                                         \
-    break;                                                                     \
-  if (SanOpts.has(SanitizerKind::ID))                                          \
-    if (CGM.isInNoSanitizeList(SanitizerKind::ID, Fn, Loc))                    \
-      SanOpts.set(SanitizerKind::ID, false);
-
-#include "clang/Basic/Sanitizers.def"
-#undef SANITIZER
-  } while (false);
+  if (!SanOpts.empty())
+    SanOpts.Mask &= ~CGM.getNoSanitizeMask(SanOpts.Mask, Fn, Loc);
 
   if (D) {
     const bool SanitizeBounds = SanOpts.hasOneOf(SanitizerKind::Bounds);

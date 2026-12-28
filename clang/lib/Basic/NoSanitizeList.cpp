@@ -69,6 +69,68 @@ bool NoSanitizeList::containsMainFile(SanitizerMask Mask, StringRef FileName,
 
 bool NoSanitizeList::containsLocation(SanitizerMask Mask, SourceLocation Loc,
                                       StringRef Category) const {
-  return Loc.isValid() &&
-         containsFile(Mask, SM.getFilename(SM.getFileLoc(Loc)), Category);
+  if (!Loc.isValid() || !(SSCL->getMaskForPrefix("src") & Mask))
+    return false;
+  return containsFileID(Mask, SM.getFileID(SM.getFileLoc(Loc)), Category);
+}
+
+bool NoSanitizeList::containsFileID(SanitizerMask Mask, FileID FID,
+                                    StringRef Category) const {
+  if (!(SSCL->getMaskForPrefix("src") & Mask))
+    return false;
+  if (Category.empty() && Mask.isPowerOf2())
+    return static_cast<bool>(getIgnoredMaskForFileID(Mask, FID));
+  StringRef Filename;
+  if (OptionalFileEntryRef F = SM.getFileEntryRefForID(FID))
+    Filename = F->getName();
+  return containsFile(Mask, Filename, Category);
+}
+
+SanitizerMask NoSanitizeList::getIgnoredMaskForFileID(SanitizerMask Mask,
+                                                      FileID FID) const {
+  Mask &= SSCL->getMaskForPrefix("src");
+  if (!Mask)
+    return SanitizerMask();
+
+  auto EvalMask = [&](SanitizerMask ToEval, StringRef Filename,
+                      SanitizerMask &Queried, SanitizerMask &Ignored) {
+    if (ToEval.isPowerOf2()) {
+      Queried |= ToEval;
+      if (containsFile(ToEval, Filename, {}))
+        Ignored |= ToEval;
+      return;
+    }
+    do {
+#define SANITIZER(NAME, ID)                                                    \
+  if (!ToEval)                                                                 \
+    break;                                                                     \
+  if (ToEval & SanitizerKind::ID) {                                            \
+    ToEval &= ~SanitizerKind::ID;                                              \
+    Queried |= SanitizerKind::ID;                                              \
+    if (containsFile(SanitizerKind::ID, Filename, {}))                         \
+      Ignored |= SanitizerKind::ID;                                            \
+  }
+#include "clang/Basic/Sanitizers.def"
+#undef SANITIZER
+    } while (false);
+  };
+
+  if (!FID.isValid()) {
+    SanitizerMask Queried, Ignored;
+    EvalMask(Mask, StringRef(), Queried, Ignored);
+    return Ignored;
+  }
+
+  FileCacheEntry &Entry = FileCache[FID];
+  if (SanitizerMask Unqueried = Mask & ~Entry.QueriedMask) {
+    StringRef Filename;
+    if (OptionalFileEntryRef F = SM.getFileEntryRefForID(FID))
+      Filename = F->getName();
+    EvalMask(Unqueried, Filename, Entry.QueriedMask, Entry.IgnoredMask);
+  }
+  return Mask & Entry.IgnoredMask;
+}
+
+SanitizerMask NoSanitizeList::getMaskForPrefix(StringRef Prefix) const {
+  return SSCL->getMaskForPrefix(Prefix);
 }

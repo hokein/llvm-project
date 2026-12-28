@@ -602,6 +602,10 @@ CodeGenModule::CodeGenModule(ASTContext &C,
       Target(C.getTargetInfo()), ABI(createCXXABI(*this)),
       VMContext(M.getContext()), VTables(*this), StackHandler(diags),
       SanitizerMD(new SanitizerMetadata(*this)),
+      NoSanitizeFunMask(C.getNoSanitizeList().getMaskForPrefix("fun")),
+      NoSanitizeSrcMask(C.getNoSanitizeList().getMaskForPrefix("src")),
+      NoSanitizeMainFileMask(
+          C.getNoSanitizeList().getMaskForPrefix("mainfile")),
       AtomicOpts(Target.getAtomicOpts()) {
 
   AbiMapper = std::make_unique<QualTypeMapper>(C, M.getDataLayout(), AbiAlloc);
@@ -4553,43 +4557,142 @@ void CodeGenModule::AddGlobalAnnotations(const ValueDecl *D,
     Annotations.push_back(EmitAnnotateAttr(GV, I, D->getLocation()));
 }
 
+SanitizerMask
+CodeGenModule::getMainFileNoSanitizeMask(SanitizerMask Mask) const {
+  Mask &= NoSanitizeMainFileMask;
+  if (!Mask)
+    return SanitizerMask();
+
+  if (SanitizerMask Unqueried = Mask & ~MainFileNoSanitizeQueried) {
+    const auto &NoSanitizeL = getContext().getNoSanitizeList();
+    auto &SM = Context.getSourceManager();
+    OptionalFileEntryRef MainFile = SM.getFileEntryRefForID(SM.getMainFileID());
+    StringRef MainFileName = MainFile ? MainFile->getName() : StringRef();
+    if (Unqueried.isPowerOf2()) {
+      MainFileNoSanitizeQueried |= Unqueried;
+      if (NoSanitizeL.containsMainFile(Unqueried, MainFileName))
+        MainFileNoSanitizeIgnored |= Unqueried;
+    } else {
+      do {
+#define SANITIZER(NAME, ID)                                                    \
+  if (!Unqueried)                                                              \
+    break;                                                                     \
+  if (Unqueried & SanitizerKind::ID) {                                         \
+    Unqueried &= ~SanitizerKind::ID;                                           \
+    MainFileNoSanitizeQueried |= SanitizerKind::ID;                            \
+    if (NoSanitizeL.containsMainFile(SanitizerKind::ID, MainFileName))         \
+      MainFileNoSanitizeIgnored |= SanitizerKind::ID;                          \
+  }
+#include "clang/Basic/Sanitizers.def"
+#undef SANITIZER
+      } while (false);
+    }
+  }
+  return Mask & MainFileNoSanitizeIgnored;
+}
+
+bool CodeGenModule::isMainFileInNoSanitizeList(SanitizerMask Kind,
+                                               StringRef Category) const {
+  if (!(NoSanitizeMainFileMask & Kind))
+    return false;
+  if (Category.empty() && Kind.isPowerOf2())
+    return static_cast<bool>(getMainFileNoSanitizeMask(Kind));
+  auto &SM = Context.getSourceManager();
+  OptionalFileEntryRef MainFile = SM.getFileEntryRefForID(SM.getMainFileID());
+  return getContext().getNoSanitizeList().containsMainFile(
+      Kind, MainFile ? MainFile->getName() : StringRef(), Category);
+}
+
+SanitizerMask CodeGenModule::getNoSanitizeMask(SanitizerMask Mask,
+                                               llvm::Function *Fn,
+                                               SourceLocation Loc) const {
+  SanitizerMask FunMask = NoSanitizeFunMask & Mask;
+  SanitizerMask MainFileMask = NoSanitizeMainFileMask & Mask;
+  SanitizerMask SrcMask = NoSanitizeSrcMask & Mask;
+  if (!(FunMask | MainFileMask | SrcMask))
+    return SanitizerMask();
+
+  const auto &NoSanitizeL = getContext().getNoSanitizeList();
+
+  // Check "mainfile" prefix first (cached per TU).
+  SanitizerMask Ignored = getMainFileNoSanitizeMask(MainFileMask);
+
+  // Check "src" prefix next (one FileID lookup per function, cached per
+  // FileID). If location is unknown, this may be a compiler-generated function;
+  // assume it's located in the main file.
+  if (SanitizerMask SrcRemaining = SrcMask & ~Ignored) {
+    auto &SM = Context.getSourceManager();
+    FileID FID =
+        Loc.isValid() ? SM.getFileID(SM.getFileLoc(Loc)) : SM.getMainFileID();
+    Ignored |= NoSanitizeL.getIgnoredMaskForFileID(SrcRemaining, FID);
+  }
+
+  // Check "fun" prefix only for sanitizers that have fun: rules and were not
+  // already ignored by mainfile: or src:.
+  if (SanitizerMask FunRemaining = FunMask & ~Ignored) {
+    StringRef FnName = Fn->getName();
+    if (FunRemaining.isPowerOf2()) {
+      if (NoSanitizeL.containsFunction(FunRemaining, FnName))
+        Ignored |= FunRemaining;
+    } else {
+      do {
+#define SANITIZER(NAME, ID)                                                    \
+  if (!FunRemaining)                                                           \
+    break;                                                                     \
+  if (FunRemaining & SanitizerKind::ID) {                                      \
+    FunRemaining &= ~SanitizerKind::ID;                                        \
+    if (NoSanitizeL.containsFunction(SanitizerKind::ID, FnName))               \
+      Ignored |= SanitizerKind::ID;                                            \
+  }
+#include "clang/Basic/Sanitizers.def"
+#undef SANITIZER
+      } while (false);
+    }
+  }
+  return Ignored;
+}
+
 bool CodeGenModule::isInNoSanitizeList(SanitizerMask Kind, llvm::Function *Fn,
                                        SourceLocation Loc) const {
+  if (!Kind)
+    return false;
   const auto &NoSanitizeL = getContext().getNoSanitizeList();
   // NoSanitize by function name.
-  if (NoSanitizeL.containsFunction(Kind, Fn->getName()))
+  if ((NoSanitizeFunMask & Kind) &&
+      NoSanitizeL.containsFunction(Kind, Fn->getName()))
     return true;
   // NoSanitize by location. Check "mainfile" prefix.
-  auto &SM = Context.getSourceManager();
-  FileEntryRef MainFile = *SM.getFileEntryRefForID(SM.getMainFileID());
-  if (NoSanitizeL.containsMainFile(Kind, MainFile.getName()))
+  if (isMainFileInNoSanitizeList(Kind))
     return true;
 
   // Check "src" prefix.
+  if (!(NoSanitizeSrcMask & Kind))
+    return false;
   if (Loc.isValid())
     return NoSanitizeL.containsLocation(Kind, Loc);
   // If location is unknown, this may be a compiler-generated function. Assume
   // it's located in the main file.
-  return NoSanitizeL.containsFile(Kind, MainFile.getName());
+  return NoSanitizeL.containsFileID(Kind,
+                                    Context.getSourceManager().getMainFileID());
 }
 
 bool CodeGenModule::isInNoSanitizeList(SanitizerMask Kind,
                                        llvm::GlobalVariable *GV,
                                        SourceLocation Loc, QualType Ty,
                                        StringRef Category) const {
+  if (!Kind)
+    return false;
   const auto &NoSanitizeL = getContext().getNoSanitizeList();
   if (NoSanitizeL.containsGlobal(Kind, GV->getName(), Category))
     return true;
-  auto &SM = Context.getSourceManager();
-  if (NoSanitizeL.containsMainFile(
-          Kind, SM.getFileEntryRefForID(SM.getMainFileID())->getName(),
-          Category))
+  if (isMainFileInNoSanitizeList(Kind, Category))
     return true;
-  if (NoSanitizeL.containsLocation(Kind, Loc, Category))
+  if ((NoSanitizeSrcMask & Kind) &&
+      NoSanitizeL.containsLocation(Kind, Loc, Category))
     return true;
 
   // Check global type.
-  if (!Ty.isNull()) {
+  if (!Ty.isNull() && (NoSanitizeL.getMaskForPrefix("type") & Kind)) {
     // Drill down the array types: if global variable of a fixed type is
     // not sanitized, we also don't instrument arrays of them.
     while (auto AT = dyn_cast<ArrayType>(Ty.getTypePtr()))

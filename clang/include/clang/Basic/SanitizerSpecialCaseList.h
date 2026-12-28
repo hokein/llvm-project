@@ -46,18 +46,37 @@ public:
   inSectionBlame(SanitizerMask Mask, StringRef Prefix, StringRef Query,
                  StringRef Category = StringRef()) const;
 
+  // Return the mask of sanitizers that have at least one section containing
+  // entries with the given Prefix.
+  SanitizerMask getMaskForPrefix(StringRef Prefix) const;
+
 protected:
   // Initialize SanitizerSections.
   void createSanitizerSections();
 
+  enum KnownPrefix : uint8_t {
+    KP_Fun = 0,
+    KP_Src,
+    KP_MainFile,
+    KP_Global,
+    KP_Type,
+    KP_Count,
+  };
+
+  static unsigned getKnownPrefix(StringRef Prefix);
+
   struct SanitizerSection {
-    SanitizerSection(SanitizerMask SM, const Section &S) : Mask(SM), S(S) {};
+    SanitizerSection(SanitizerMask SM, const Section &S,
+                     uint8_t KnownPrefixes = 0)
+        : Mask(SM), S(S), KnownPrefixes(KnownPrefixes) {}
 
     SanitizerMask Mask;
     const Section &S;
+    uint8_t KnownPrefixes;
   };
 
   std::vector<SanitizerSection> SanitizerSections;
+  SanitizerMask PrefixMasks[KP_Count];
 };
 
 } // end namespace clang

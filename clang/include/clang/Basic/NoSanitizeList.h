@@ -15,20 +15,28 @@
 #define LLVM_CLANG_BASIC_NOSANITIZELIST_H
 
 #include "clang/Basic/LLVM.h"
+#include "clang/Basic/Sanitizers.h"
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
 #include <vector>
 
 namespace clang {
 
-class SanitizerMask;
 class SourceManager;
 class SanitizerSpecialCaseList;
 
 class NoSanitizeList {
   std::unique_ptr<SanitizerSpecialCaseList> SSCL;
   SourceManager &SM;
+
+  struct FileCacheEntry {
+    SanitizerMask QueriedMask;
+    SanitizerMask IgnoredMask;
+  };
+  mutable llvm::DenseMap<FileID, FileCacheEntry> FileCache;
+
   bool containsPrefix(SanitizerMask Mask, StringRef Prefix, StringRef Name,
                       StringRef Category) const;
 
@@ -47,6 +55,10 @@ public:
                         StringRef Category = StringRef()) const;
   bool containsLocation(SanitizerMask Mask, SourceLocation Loc,
                         StringRef Category = StringRef()) const;
+  bool containsFileID(SanitizerMask Mask, FileID FID,
+                      StringRef Category = StringRef()) const;
+  SanitizerMask getIgnoredMaskForFileID(SanitizerMask Mask, FileID FID) const;
+  SanitizerMask getMaskForPrefix(StringRef Prefix) const;
 };
 
 } // end namespace clang

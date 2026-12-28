@@ -12,8 +12,19 @@
 //===----------------------------------------------------------------------===//
 #include "clang/Basic/SanitizerSpecialCaseList.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringSwitch.h"
 
 using namespace clang;
+
+unsigned SanitizerSpecialCaseList::getKnownPrefix(StringRef Prefix) {
+  return llvm::StringSwitch<unsigned>(Prefix)
+      .Case("fun", KP_Fun)
+      .Case("src", KP_Src)
+      .Case("mainfile", KP_MainFile)
+      .Case("global", KP_Global)
+      .Case("type", KP_Type)
+      .Default(KP_Count);
+}
 
 std::unique_ptr<SanitizerSpecialCaseList>
 SanitizerSpecialCaseList::create(const std::vector<std::string> &Paths,
@@ -38,6 +49,8 @@ SanitizerSpecialCaseList::createOrDie(const std::vector<std::string> &Paths,
 }
 
 void SanitizerSpecialCaseList::createSanitizerSections() {
+  static constexpr StringRef KnownPrefixNames[KP_Count] = {
+      "fun", "src", "mainfile", "global", "type"};
   for (const auto &S : sections()) {
     SanitizerMask Mask;
 
@@ -50,8 +63,31 @@ void SanitizerSpecialCaseList::createSanitizerSections() {
 #undef SANITIZER
 #undef SANITIZER_GROUP
 
-    SanitizerSections.emplace_back(Mask, S);
+    if (!Mask)
+      continue;
+
+    uint8_t KnownPrefixes = 0;
+    for (unsigned I = 0; I < KP_Count; ++I) {
+      if (S.hasPrefix(KnownPrefixNames[I])) {
+        KnownPrefixes |= 1u << I;
+        PrefixMasks[I] |= Mask;
+      }
+    }
+
+    SanitizerSections.emplace_back(Mask, S, KnownPrefixes);
   }
+}
+
+SanitizerMask
+SanitizerSpecialCaseList::getMaskForPrefix(StringRef Prefix) const {
+  unsigned KP = getKnownPrefix(Prefix);
+  if (KP < KP_Count)
+    return PrefixMasks[KP];
+  SanitizerMask Mask;
+  for (const auto &S : SanitizerSections)
+    if (S.S.hasPrefix(Prefix))
+      Mask |= S.Mask;
+  return Mask;
 }
 
 bool SanitizerSpecialCaseList::inSection(SanitizerMask Mask, StringRef Prefix,
@@ -64,8 +100,17 @@ std::pair<unsigned, unsigned>
 SanitizerSpecialCaseList::inSectionBlame(SanitizerMask Mask, StringRef Prefix,
                                          StringRef Query,
                                          StringRef Category) const {
+  if (!Mask)
+    return NotFound;
+  uint8_t PrefixBit = 0;
+  unsigned KP = getKnownPrefix(Prefix);
+  if (KP < KP_Count) {
+    if (!(PrefixMasks[KP] & Mask))
+      return NotFound;
+    PrefixBit = 1u << KP;
+  }
   for (const auto &S : llvm::reverse(SanitizerSections)) {
-    if (S.Mask & Mask) {
+    if ((!PrefixBit || (S.KnownPrefixes & PrefixBit)) && (S.Mask & Mask)) {
       unsigned LineNum = S.S.getLastMatch(Prefix, Query, Category);
       if (LineNum > 0)
         return {S.S.fileIndex(), LineNum};
