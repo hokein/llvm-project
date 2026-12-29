@@ -808,21 +808,8 @@ class SourceManager : public RefCountedBase<SourceManager> {
         return &Entries[0];
       for (unsigned I = 1; I < Entries.size(); ++I) {
         if (Entries[I].contains(SLocOffset)) {
-          Entry Hit = Entries[I];
-          switch (I) {
-          case 3:
-            Entries[3] = Entries[2];
-            [[fallthrough]];
-          case 2:
-            Entries[2] = Entries[1];
-            [[fallthrough]];
-          case 1:
-            Entries[1] = Entries[0];
-            break;
-          default:
-            llvm_unreachable("unexpected cache index");
-          }
-          Entries[0] = Hit;
+          std::rotate(Entries.begin(), Entries.begin() + I,
+                      Entries.begin() + I + 1);
           return &Entries[0];
         }
       }
