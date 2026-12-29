@@ -50,6 +50,7 @@
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -832,8 +833,7 @@ class SourceManager : public RefCountedBase<SourceManager> {
     /// evicting the least recently used entry.
     void insert(FileID FID, SourceLocation::UIntTy StartOffset,
                 SourceLocation::UIntTy EndOffset) {
-      for (unsigned I = Entries.size() - 1; I > 0; --I)
-        Entries[I] = Entries[I - 1];
+      std::move_backward(Entries.begin(), Entries.end() - 1, Entries.end());
       Entries[0] = {StartOffset, EndOffset, FID};
     }
 
