@@ -2103,13 +2103,15 @@ bool SourceManager::isBeforeInTranslationUnit(SourceLocation LHS,
 std::pair<bool, bool>
 SourceManager::isInTheSameTranslationUnit(FileIDAndOffset &LOffs,
                                           FileIDAndOffset &ROffs) const {
+  // If the source locations are in the same file, just compare offsets.
+  // Check this before isInTheSameTranslationUnitImpl to avoid binary searching
+  // LoadedSLocEntryAllocBegin when both FileIDs are identical.
+  if (LOffs.first == ROffs.first)
+    return std::make_pair(true, LOffs.second < ROffs.second);
+
   // If the source locations are not in the same TU, return early.
   if (!isInTheSameTranslationUnitImpl(LOffs, ROffs))
     return std::make_pair(false, false);
-
-  // If the source locations are in the same file, just compare offsets.
-  if (LOffs.first == ROffs.first)
-    return std::make_pair(true, LOffs.second < ROffs.second);
 
   // If we are comparing a source location with multiple locations in the same
   // file, we get a big win by caching the result.
