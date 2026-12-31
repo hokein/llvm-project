@@ -614,11 +614,11 @@ bool DiagnosticsEngine::WarningsSpecialCaseList::isDiagSuppressed(
   const Section *DiagSection = DiagToSection.lookup(DiagId);
   if (!DiagSection)
     return false;
-  PresumedLoc PLoc = SM.getPresumedLoc(DiagLoc);
-  if (!PLoc.isValid())
+  StringRef Filename = SM.getPresumedFilename(DiagLoc);
+  if (Filename.empty())
     return false;
 
-  StringRef F = llvm::sys::path::remove_leading_dotslash(PLoc.getFilename());
+  StringRef F = llvm::sys::path::remove_leading_dotslash(Filename);
 
   unsigned LastSup = DiagSection->getLastMatch("src", F, "");
   if (LastSup == 0)
