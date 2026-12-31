@@ -3112,7 +3112,7 @@ public:
                                       const TargetInfo &TI);
 
   static void processPathToFileName(SmallVectorImpl<char> &FileName,
-                                    const PresumedLoc &PLoc,
+                                    StringRef FilePath,
                                     const LangOptions &LangOpts,
                                     const TargetInfo &TI);
 

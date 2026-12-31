@@ -4452,9 +4452,9 @@ llvm::Constant *CodeGenModule::EmitAnnotationString(StringRef Str) {
 
 llvm::Constant *CodeGenModule::EmitAnnotationUnit(SourceLocation Loc) {
   SourceManager &SM = getContext().getSourceManager();
-  PresumedLoc PLoc = SM.getPresumedLoc(Loc);
-  if (PLoc.isValid())
-    return EmitAnnotationString(PLoc.getFilename());
+  StringRef Filename = SM.getPresumedFilename(Loc);
+  if (Filename.data())
+    return EmitAnnotationString(Filename);
   return EmitAnnotationString(SM.getBufferName(Loc));
 }
 

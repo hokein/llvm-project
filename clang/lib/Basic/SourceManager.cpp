@@ -1436,9 +1436,10 @@ struct PresumedFileInfo {
 };
 } // namespace
 
-static PresumedFileInfo resolvePresumedFile(const SourceManager &SM,
-                                            LineTableInfo *LineTable,
-                                            SourceLocation Loc) {
+template <bool StoreFID = false>
+static PresumedFileInfo
+resolvePresumedFile(const SourceManager &SM, LineTableInfo *LineTable,
+                    SourceLocation Loc, FileID *OutFID = nullptr) {
   if (Loc.isInvalid())
     return {};
 
@@ -1449,6 +1450,9 @@ static PresumedFileInfo resolvePresumedFile(const SourceManager &SM,
   const SLocEntry &Entry = SM.getSLocEntry(FID, &Invalid);
   if (Invalid || !Entry.isFile())
     return {};
+
+  if constexpr (StoreFID)
+    *OutFID = FID;
 
   const LineEntry *Line = nullptr;
   if (Entry.getFile().hasLineDirectives()) {
@@ -1501,13 +1505,25 @@ static StringRef getFilenameForContentCache(const SourceManager &SM,
   return StringRef();
 }
 
-StringRef SourceManager::getPresumedFilename(SourceLocation Loc) const {
-  PresumedFileInfo Info = resolvePresumedFile(*this, LineTable.get(), Loc);
+StringRef SourceManager::getPresumedFilename(SourceLocation Loc,
+                                             FileID *FID) const {
+  FileID ResolvedFID;
+  PresumedFileInfo Info =
+      FID ? resolvePresumedFile</*StoreFID=*/true>(*this, LineTable.get(), Loc,
+                                                   &ResolvedFID)
+          : resolvePresumedFile(*this, LineTable.get(), Loc);
   if (!Info)
     return StringRef();
-  if (Info.Line && Info.Line->FilenameID != -1)
+  if (Info.Line && Info.Line->FilenameID != -1) {
+    if (FID)
+      *FID = FileID::get(0);
     return LineTable->getFilename(Info.Line->FilenameID);
-  return getFilenameForContentCache(*this, Info.getFile().getContentCache());
+  }
+  StringRef Filename =
+      getFilenameForContentCache(*this, Info.getFile().getContentCache());
+  if (FID && Filename.data())
+    *FID = ResolvedFID;
+  return Filename;
 }
 
 /// getPresumedLoc - This method returns the "presumed" location of a

@@ -1653,30 +1653,36 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
              II == Ident__FILE_NAME__) {
     // C99 6.10.8: "__FILE__: The presumed name of the current source file (a
     // character string literal)". This can be affected by #line.
-    PresumedLoc PLoc = SourceMgr.getPresumedLoc(Tok.getLocation());
+    StringRef Filename;
+    if (II == Ident__BASE_FILE__) {
+      // __BASE_FILE__ is a GNU extension that returns the top of the presumed
+      // #include stack instead of the current file.
+      PresumedLoc PLoc = SourceMgr.getPresumedLoc(Tok.getLocation());
+      if (PLoc.isValid()) {
+        SourceLocation NextLoc = PLoc.getIncludeLoc();
+        while (NextLoc.isValid()) {
+          PLoc = SourceMgr.getPresumedLoc(NextLoc);
+          if (PLoc.isInvalid())
+            break;
 
-    // __BASE_FILE__ is a GNU extension that returns the top of the presumed
-    // #include stack instead of the current file.
-    if (II == Ident__BASE_FILE__ && PLoc.isValid()) {
-      SourceLocation NextLoc = PLoc.getIncludeLoc();
-      while (NextLoc.isValid()) {
-        PLoc = SourceMgr.getPresumedLoc(NextLoc);
-        if (PLoc.isInvalid())
-          break;
-
-        NextLoc = PLoc.getIncludeLoc();
+          NextLoc = PLoc.getIncludeLoc();
+        }
       }
+      if (PLoc.isValid())
+        Filename = PLoc.getFilename();
+    } else {
+      Filename = SourceMgr.getPresumedFilename(Tok.getLocation());
     }
 
     // Escape this filename.  Turn '\' -> '\\' '"' -> '\"'
     SmallString<256> FN;
-    if (PLoc.isValid()) {
+    if (Filename.data()) {
       // __FILE_NAME__ is a Clang-specific extension that expands to the
       // the last part of __FILE__.
       if (II == Ident__FILE_NAME__) {
-        processPathToFileName(FN, PLoc, getLangOpts(), getTargetInfo());
+        processPathToFileName(FN, Filename, getLangOpts(), getTargetInfo());
       } else {
-        FN += PLoc.getFilename();
+        FN += Filename;
         processPathForFileMacro(FN, getLangOpts(), getTargetInfo());
       }
       Lexer::Stringify(FN);
@@ -2080,14 +2086,14 @@ void Preprocessor::processPathForFileMacro(SmallVectorImpl<char> &Path,
 }
 
 void Preprocessor::processPathToFileName(SmallVectorImpl<char> &FileName,
-                                         const PresumedLoc &PLoc,
+                                         StringRef FilePath,
                                          const LangOptions &LangOpts,
                                          const TargetInfo &TI) {
   // Try to get the last path component, failing that return the original
-  // presumed location.
-  StringRef PLFileName = llvm::sys::path::filename(PLoc.getFilename());
+  // presumed filename.
+  StringRef PLFileName = llvm::sys::path::filename(FilePath);
   if (PLFileName.empty())
-    PLFileName = PLoc.getFilename();
+    PLFileName = FilePath;
   FileName.append(PLFileName.begin(), PLFileName.end());
   processPathForFileMacro(FileName, LangOpts, TI);
 }

@@ -220,8 +220,8 @@ public:
       return;
 
     SourceManager &SM = Mgr->getASTContext().getSourceManager();
-    PresumedLoc Loc = SM.getPresumedLoc(D->getLocation());
-    if (Loc.isValid()) {
+    StringRef Filename = SM.getPresumedFilename(D->getLocation());
+    if (Filename.data()) {
       llvm::errs() << "ANALYZE";
 
       if (Mode == AM_Syntax)
@@ -240,7 +240,7 @@ public:
       } else
         assert(Mode == (AM_Syntax | AM_Path) && "Unexpected mode!");
 
-      llvm::errs() << ": " << Loc.getFilename() << ' '
+      llvm::errs() << ": " << Filename << ' '
                    << AnalysisDeclContext::getFunctionName(D);
     }
   }

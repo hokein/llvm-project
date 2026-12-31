@@ -1615,12 +1615,12 @@ void TextDiagnostic::emitParseableFixits(ArrayRef<FixItHint> Hints,
 
     // We specifically do not do word-wrapping or tab-expansion here,
     // because this is supposed to be easy to parse.
-    PresumedLoc PLoc = SM.getPresumedLoc(BLoc);
-    if (PLoc.isInvalid())
+    StringRef Filename = SM.getPresumedFilename(BLoc);
+    if (!Filename.data())
       break;
 
     OS << "fix-it:\"";
-    OS.write_escaped(PLoc.getFilename());
+    OS.write_escaped(Filename);
     OS << "\":{" << SM.getLineNumber(BInfo.first, BInfo.second)
       << ':' << SM.getColumnNumber(BInfo.first, BInfo.second)
       << '-' << SM.getLineNumber(EInfo.first, EInfo.second)

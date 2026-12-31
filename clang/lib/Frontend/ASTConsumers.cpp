@@ -100,8 +100,8 @@ namespace {
         if (Loc.isInvalid())
           return false;
 
-        PresumedLoc PLoc = SM.getPresumedLoc(Loc);
-        if (PLoc.isInvalid())
+        StringRef Filename = SM.getPresumedFilename(Loc);
+        if (!Filename.data())
           return false;
 
         llvm::Expected<llvm::GlobPattern> Pattern =
@@ -111,7 +111,7 @@ namespace {
           return false;
         }
 
-        if (!Pattern->match(PLoc.getFilename()))
+        if (!Pattern->match(Filename))
           return false;
       }
 
