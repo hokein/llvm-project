@@ -610,7 +610,6 @@ std::optional<StringRef> CGDebugInfo::getSource(const SourceManager &SM,
 llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
   SourceManager &SM = CGM.getContext().getSourceManager();
   StringRef FileName;
-  FileID FID;
   std::optional<llvm::DIFile::ChecksumInfo<StringRef>> CSInfo;
 
   if (Loc.isInvalid()) {
@@ -624,15 +623,9 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
     if (Loc == CurLoc && CurLocFile)
       return CurLocFile;
 
-    PresumedLoc PLoc = SM.getPresumedLoc(Loc);
-    FileName = PLoc.getFilename();
-
-    if (FileName.empty()) {
+    FileName = SM.getPresumedFilename(Loc);
+    if (FileName.empty())
       FileName = TheCU->getFile()->getFilename();
-    } else {
-      FileName = PLoc.getFilename();
-    }
-    FID = PLoc.getFileID();
   }
 
   // Cache the results.
@@ -641,6 +634,13 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
     // Verify that the information still exists.
     if (llvm::Metadata *V = It->second)
       return cast<llvm::DIFile>(V);
+  }
+
+  FileID FID;
+  if (Loc.isValid()) {
+    PresumedLoc PLoc = SM.getPresumedLoc(Loc);
+    if (PLoc.isValid())
+      FID = PLoc.getFileID();
   }
 
   // Put Checksum at a scope where it will persist past the createFile call.
@@ -6721,8 +6721,7 @@ void CGDebugInfo::AddStringLiteralDebugInfo(llvm::GlobalVariable *GV,
                                             const StringLiteral *S) {
   SourceLocation Loc = S->getStrTokenLoc(0);
   SourceManager &SM = CGM.getContext().getSourceManager();
-  PresumedLoc PLoc = SM.getPresumedLoc(getMacroDebugLoc(CGM, Loc));
-  if (!PLoc.isValid())
+  if (!SM.getPresumedFilename(getMacroDebugLoc(CGM, Loc)).data())
     return;
 
   llvm::DIFile *File = getOrCreateFile(Loc);

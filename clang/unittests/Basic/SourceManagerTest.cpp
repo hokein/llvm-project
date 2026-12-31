@@ -922,4 +922,44 @@ TEST_F(SourceManagerTest, isMainFile) {
 
 #endif
 
+TEST_F(SourceManagerTest, getPresumedFilename) {
+  const char *Source = "int a;\nint b;\nint c;\nint d;\n";
+  std::unique_ptr<llvm::MemoryBuffer> Buf =
+      llvm::MemoryBuffer::getMemBuffer(Source);
+  FileEntryRef SourceFile =
+      FileMgr.getVirtualFileRef("main.cpp", Buf->getBufferSize(), 0);
+  SourceMgr.overrideFileContents(SourceFile, std::move(Buf));
+
+  FileID MainFileID = SourceMgr.getOrCreateFileID(SourceFile, SrcMgr::C_User);
+  SourceMgr.setMainFileID(MainFileID);
+
+  // Invalid location returns empty StringRef with null data().
+  EXPECT_EQ(SourceMgr.getPresumedFilename(SourceLocation()).data(), nullptr);
+
+  // Plain location in main file.
+  SourceLocation Loc0 = SourceMgr.getLocForStartOfFile(MainFileID);
+  EXPECT_EQ(SourceMgr.getPresumedFilename(Loc0), "main.cpp");
+
+  // #line directive without a filename before any filename override keeps the
+  // original filename.
+  SourceLocation Loc1 = Loc0.getLocWithOffset(7);
+  SourceMgr.AddLineNote(Loc1, 50, -1, /*IsFileEntry=*/false,
+                        /*IsFileExit=*/false, SrcMgr::C_User);
+  EXPECT_EQ(SourceMgr.getPresumedFilename(Loc1), "main.cpp");
+
+  // #line directive overriding the filename.
+  SourceLocation Loc2 = Loc0.getLocWithOffset(14);
+  unsigned VirtualID = SourceMgr.getLineTableFilenameID("virtual.cpp");
+  SourceMgr.AddLineNote(Loc2, 100, VirtualID, /*IsFileEntry=*/false,
+                        /*IsFileExit=*/false, SrcMgr::C_User);
+  EXPECT_EQ(SourceMgr.getPresumedFilename(Loc2), "virtual.cpp");
+
+  // Subsequent #line directive without a filename inherits the overridden
+  // filename.
+  SourceLocation Loc3 = Loc0.getLocWithOffset(21);
+  SourceMgr.AddLineNote(Loc3, 200, -1, /*IsFileEntry=*/false,
+                        /*IsFileExit=*/false, SrcMgr::C_User);
+  EXPECT_EQ(SourceMgr.getPresumedFilename(Loc3), "virtual.cpp");
+}
+
 } // anonymous namespace
