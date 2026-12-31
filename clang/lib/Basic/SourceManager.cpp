@@ -1485,7 +1485,9 @@ static PresumedFileInfo resolvePresumedFile(const SourceManager &SM,
   const LineEntry *Line = nullptr;
   if (Entry.getFile().hasLineDirectives()) {
     assert(LineTable && "Can't have linetable entries without a LineTable!");
-    Line = LineTable->FindNearestLineEntry(FID, SM.getFileOffset(Loc));
+    assert(Loc.isFileID() && "Expected expansion location to be a file loc");
+    unsigned FilePos = Loc.getRawEncoding() - Entry.getOffset();
+    Line = LineTable->FindNearestLineEntry(FID, FilePos);
   }
   return {&Entry, Line};
 }
