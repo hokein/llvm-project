@@ -1486,6 +1486,17 @@ public:
   PresumedLoc getPresumedLoc(SourceLocation Loc,
                              bool UseLineDirectives = true) const;
 
+  /// Returns the presumed filename for \p Loc, taking \#line and GNU line
+  /// marker directives into account, without computing line or column numbers.
+  ///
+  /// If \p FID is non-null, stores the presumed FileID (matching
+  /// PresumedLoc::getFileID(), i.e. invalid if overridden by a \#line
+  /// directive).
+  ///
+  /// Returns an empty StringRef if the presumed filename cannot be determined.
+  StringRef getPresumedFilename(SourceLocation Loc,
+                                FileID *FID = nullptr) const;
+
   /// Returns whether the PresumedLoc for a given SourceLocation is
   /// in the main file.
   ///
@@ -1977,7 +1988,6 @@ private:
   SourceLocation getSpellingLocSlowCase(SourceLocation Loc) const;
   SourceLocation getFileLocSlowCase(SourceLocation Loc,
                                     unsigned MaxDepth) const;
-  StringRef getPresumedFilename(SourceLocation Loc) const;
 
   /// A chunk of a macro argument expansion that was spelled in the file whose
   /// macro argument cache is being computed: \c Length bytes at
