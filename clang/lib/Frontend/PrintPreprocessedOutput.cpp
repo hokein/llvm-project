@@ -1233,11 +1233,7 @@ void clang::DoPrintPreprocessedInput(Preprocessor &PP, raw_ostream *OS,
     if (Tok.is(tok::eof) || !Tok.getLocation().isFileID())
       break;
 
-    PresumedLoc PLoc = SourceMgr.getPresumedLoc(Tok.getLocation());
-    if (PLoc.isInvalid())
-      break;
-
-    if (strcmp(PLoc.getFilename(), "<built-in>"))
+    if (SourceMgr.getPresumedFilename(Tok.getLocation()) != "<built-in>")
       break;
   } while (true);
 

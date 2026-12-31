@@ -269,8 +269,8 @@ void HeaderIncludesCallback::FileChanged(SourceLocation Loc,
                                          FileID PrevFID) {
   // Unless we are exiting a #include, make sure to skip ahead to the line the
   // #include directive was at.
-  PresumedLoc UserLoc = SM.getPresumedLoc(Loc);
-  if (UserLoc.isInvalid())
+  StringRef Filename = SM.getPresumedFilename(Loc);
+  if (!Filename.data())
     return;
 
   // Adjust the current include depth.
@@ -299,10 +299,8 @@ void HeaderIncludesCallback::FileChanged(SourceLocation Loc,
 
   // FIXME: Identify headers in a more robust way than comparing their name to
   // "<command line>" and "<built-in>" in a bunch of places.
-  if (Reason == PPCallbacks::EnterFile &&
-      UserLoc.getFilename() != StringRef("<command line>")) {
-    PrintHeaderInfo(OutputFile, UserLoc.getFilename(), ShowDepth, IncludeDepth,
-                    MSStyle);
+  if (Reason == PPCallbacks::EnterFile && Filename != "<command line>") {
+    PrintHeaderInfo(OutputFile, Filename, ShowDepth, IncludeDepth, MSStyle);
   }
 }
 
@@ -366,13 +364,12 @@ void HeaderIncludesJSONCallback::FileChanged(
 
   // Unless we are exiting a #include, make sure to skip ahead to the line the
   // #include directive was at.
-  PresumedLoc UserLoc = SM.getPresumedLoc(Loc);
-  if (UserLoc.isInvalid())
+  StringRef Filename = SM.getPresumedFilename(Loc);
+  if (!Filename.data())
     return;
 
-  if (Reason == PPCallbacks::EnterFile &&
-      UserLoc.getFilename() != StringRef("<command line>"))
-    IncludedHeaders.push_back(UserLoc.getFilename());
+  if (Reason == PPCallbacks::EnterFile && Filename != "<command line>")
+    IncludedHeaders.push_back(std::string(Filename));
 }
 
 void HeaderIncludesJSONCallback::FileSkipped(
