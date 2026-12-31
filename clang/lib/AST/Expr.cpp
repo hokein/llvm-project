@@ -2364,7 +2364,7 @@ APValue SourceLocExpr::EvaluateInContext(const ASTContext &Ctx,
     // the last part of __builtin_FILE().
     SmallString<256> FileName;
     clang::Preprocessor::processPathToFileName(
-        FileName, PLoc, Ctx.getLangOpts(), Ctx.getTargetInfo());
+        FileName, PLoc.getFilename(), Ctx.getLangOpts(), Ctx.getTargetInfo());
     return MakeStringLiteral(FileName);
   }
   case SourceLocIdentKind::File: {
