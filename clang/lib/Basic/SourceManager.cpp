@@ -1158,7 +1158,32 @@ const char *SourceManager::getCharacterData(SourceLocation SL,
 /// this is significantly cheaper to compute than the line number.
 unsigned SourceManager::getColumnNumber(FileID FID, unsigned FilePos,
                                         bool *Invalid) const {
-  std::optional<llvm::MemoryBufferRef> MemBuf = getBufferOrNone(FID);
+  if (FID.isInvalid()) {
+    if (Invalid)
+      *Invalid = true;
+    return 1;
+  }
+
+  const ContentCache *Content;
+  if (LastLineNoFileIDQuery == FID) {
+    Content = LastLineNoContentCache;
+  } else if (const SLocEntry *Entry = getSLocEntryForFile(FID)) {
+    Content = &Entry->getFile().getContentCache();
+  } else {
+    if (Invalid)
+      *Invalid = true;
+    return 1;
+  }
+
+  return getColumnNumberImpl(FID, *Content, FilePos, Invalid);
+}
+
+unsigned SourceManager::getColumnNumberImpl(FileID FID,
+                                            const ContentCache &Content,
+                                            unsigned FilePos,
+                                            bool *Invalid) const {
+  std::optional<llvm::MemoryBufferRef> MemBuf =
+      Content.getBufferOrNone(Diag, getFileManager(), SourceLocation());
   if (Invalid)
     *Invalid = !MemBuf;
 
@@ -1338,26 +1363,33 @@ unsigned SourceManager::getLineNumber(FileID FID, unsigned FilePos,
     Content = &Entry.getFile().getContentCache();
   }
 
+  return getLineNumberImpl(FID, *Content, FilePos, Invalid);
+}
+
+unsigned SourceManager::getLineNumberImpl(FileID FID,
+                                          const ContentCache &Content,
+                                          unsigned FilePos,
+                                          bool *Invalid) const {
   // If this is the first use of line information for this buffer, compute the
   // SourceLineCache for it on demand.
-  if (!Content->SourceLineCache) {
+  if (!Content.SourceLineCache) {
     std::optional<llvm::MemoryBufferRef> Buffer =
-        Content->getBufferOrNone(Diag, getFileManager(), SourceLocation());
+        Content.getBufferOrNone(Diag, getFileManager(), SourceLocation());
     if (Invalid)
       *Invalid = !Buffer;
     if (!Buffer)
       return 1;
 
-    Content->SourceLineCache =
+    Content.SourceLineCache =
         LineOffsetMapping::get(*Buffer, ContentCacheAlloc);
   } else if (Invalid)
     *Invalid = false;
 
   // Okay, we know we have a line number table.  Do a binary search to find the
   // line number that this character position lands on.
-  const unsigned *SourceLineCache = Content->SourceLineCache.begin();
+  const unsigned *SourceLineCache = Content.SourceLineCache.begin();
   const unsigned *SourceLineCacheStart = SourceLineCache;
-  const unsigned *SourceLineCacheEnd = Content->SourceLineCache.end();
+  const unsigned *SourceLineCacheEnd = Content.SourceLineCache.end();
 
   unsigned QueriedFilePos = FilePos+1;
 
@@ -1396,7 +1428,7 @@ unsigned SourceManager::getLineNumber(FileID FID, unsigned FilePos,
         }
       }
     } else {
-      if (LastLineNoResult < Content->SourceLineCache.size())
+      if (LastLineNoResult < Content.SourceLineCache.size())
         SourceLineCacheEnd = SourceLineCache+LastLineNoResult+1;
     }
   }
@@ -1406,7 +1438,7 @@ unsigned SourceManager::getLineNumber(FileID FID, unsigned FilePos,
   unsigned LineNo = Pos-SourceLineCacheStart;
 
   LastLineNoFileIDQuery = FID;
-  LastLineNoContentCache = Content;
+  LastLineNoContentCache = &Content;
   LastLineNoFilePos = QueriedFilePos;
   LastLineNoResult = LineNo;
   return LineNo;
@@ -1535,10 +1567,12 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
   FileID FID = LocInfo.first;
   StringRef Filename = getFilenameForContentCache(*this, *C);
 
-  unsigned LineNo = getLineNumber(LocInfo.first, LocInfo.second, &Invalid);
+  unsigned LineNo =
+      getLineNumberImpl(LocInfo.first, *C, LocInfo.second, &Invalid);
   if (Invalid)
     return PresumedLoc();
-  unsigned ColNo  = getColumnNumber(LocInfo.first, LocInfo.second, &Invalid);
+  unsigned ColNo =
+      getColumnNumberImpl(LocInfo.first, *C, LocInfo.second, &Invalid);
   if (Invalid)
     return PresumedLoc();
 
@@ -1563,7 +1597,8 @@ PresumedLoc SourceManager::getPresumedLoc(SourceLocation Loc,
       // be multiple lines down from the line entry.  Add the difference in
       // physical line numbers from the query point and the line marker to the
       // total.
-      unsigned MarkerLineNo = getLineNumber(LocInfo.first, Entry->FileOffset);
+      unsigned MarkerLineNo =
+          getLineNumberImpl(LocInfo.first, *C, Entry->FileOffset, nullptr);
       // Compute in int64_t and clamp to unsigned to avoid wraparound on
       // extreme #line directives; presumed line numbers saturate at UINT_MAX.
       int64_t PresumedLineNo =

@@ -1979,6 +1979,11 @@ private:
                                     unsigned MaxDepth) const;
   StringRef getPresumedFilename(SourceLocation Loc) const;
 
+  unsigned getColumnNumberImpl(FileID FID, const SrcMgr::ContentCache &Content,
+                               unsigned FilePos, bool *Invalid) const;
+  unsigned getLineNumberImpl(FileID FID, const SrcMgr::ContentCache &Content,
+                             unsigned FilePos, bool *Invalid) const;
+
   /// A chunk of a macro argument expansion that was spelled in the file whose
   /// macro argument cache is being computed: \c Length bytes at
   /// \c ExpansionOffset in the expansion were spelled at \c FileOffset.
