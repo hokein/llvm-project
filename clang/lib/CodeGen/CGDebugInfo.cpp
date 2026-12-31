@@ -621,8 +621,9 @@ llvm::DIFile *CGDebugInfo::getOrCreateFile(SourceLocation Loc) {
   if (Loc == CurLoc && CurLocFile)
     return CurLocFile;
 
-  PresumedLoc PLoc = SM.getPresumedLoc(Loc);
-  return getOrCreateFile(PLoc.getFilename(), PLoc.getFileID(), Loc);
+  FileID FID;
+  StringRef FileName = SM.getPresumedFilename(Loc, &FID);
+  return getOrCreateFile(FileName, FID, Loc);
 }
 
 llvm::DIFile *CGDebugInfo::getOrCreateFile(StringRef FileName, FileID FID,
@@ -6722,8 +6723,7 @@ void CGDebugInfo::AddStringLiteralDebugInfo(llvm::GlobalVariable *GV,
                                             const StringLiteral *S) {
   SourceLocation Loc = S->getStrTokenLoc(0);
   SourceManager &SM = CGM.getContext().getSourceManager();
-  PresumedLoc PLoc = SM.getPresumedLoc(getMacroDebugLoc(CGM, Loc));
-  if (!PLoc.isValid())
+  if (!SM.getPresumedFilename(getMacroDebugLoc(CGM, Loc)).data())
     return;
 
   llvm::DIFile *File = getOrCreateFile(Loc);
