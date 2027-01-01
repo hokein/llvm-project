@@ -209,14 +209,20 @@ public:
   using iterator = StringMapIterBase<ValueTy, false>;
 
   [[nodiscard]] iterator begin() {
-    return iterator(this, TheTable, NumBuckets != 0);
+    if (empty())
+      return end();
+    return iterator(this, TheTable, /*Advance=*/true);
   }
-  [[nodiscard]] iterator end() { return iterator(this, TheTable + NumBuckets); }
+  // Use a null position, so comparing with end() does not need to compute
+  // TheTable + NumBuckets.
+  [[nodiscard]] iterator end() { return iterator(this, nullptr); }
   [[nodiscard]] const_iterator begin() const {
-    return const_iterator(this, TheTable, NumBuckets != 0);
+    if (empty())
+      return end();
+    return const_iterator(this, TheTable, /*Advance=*/true);
   }
   [[nodiscard]] const_iterator end() const {
-    return const_iterator(this, TheTable + NumBuckets);
+    return const_iterator(this, nullptr);
   }
 
   [[nodiscard]] iterator_range<StringMapKeyIterator<ValueTy>> keys() const {
@@ -493,15 +499,18 @@ public:
 
   [[nodiscard]] reference operator*() const {
     assert(isHandleInSync() && "invalid iterator access!");
+    assert(Ptr && "dereferencing end() iterator");
     return *static_cast<value_type *>(*Ptr);
   }
   [[nodiscard]] pointer operator->() const {
     assert(isHandleInSync() && "invalid iterator access!");
+    assert(Ptr && "dereferencing end() iterator");
     return static_cast<value_type *>(*Ptr);
   }
 
   StringMapIterBase &operator++() { // Preincrement
     assert(isHandleInSync() && "invalid iterator access!");
+    assert(Ptr && "incrementing end() iterator");
     ++Ptr;
     AdvancePastEmptyBuckets();
     return *this;
@@ -528,6 +537,8 @@ private:
   void AdvancePastEmptyBuckets() {
     while (*Ptr == nullptr)
       ++Ptr;
+    if (*Ptr == reinterpret_cast<StringMapEntryBase *>(2))
+      Ptr = nullptr;
   }
 };
 

@@ -924,6 +924,20 @@ TEST(StringMapCustomTest, InsertInvalidatesIteratorComparison) {
   Map["b"] = 2;
   EXPECT_DEATH((void)(It == Map.end()), "incomparable iterators");
 }
+
+TEST(StringMapCustomTest, EndIteratorAccess) {
+  StringMap<int> Map;
+  EXPECT_EQ(Map.begin(), Map.end());
+  EXPECT_EQ(Map.find("missing"), Map.end());
+  Map["a"] = 1;
+  auto It = Map.begin();
+  ++It;
+  EXPECT_EQ(It, Map.end());
+  EXPECT_DEATH((void)It->second, "dereferencing end");
+  EXPECT_DEATH((void)++It, "incrementing end");
+  Map.clear();
+  EXPECT_EQ(Map.begin(), Map.end());
+}
 #endif
 
 struct PolymorphicBase {
