@@ -538,16 +538,18 @@ private:
                          std::reverse_iterator<pointer>, pointer>;
 
   BucketItTy Ptr = {};
-  BucketItTy End = {};
-  // The non-reversed bucket base and the parallel used array.  They map a
-  // bucket back to its index so AdvancePastEmptyBuckets can consult the bits.
+  // The non-reversed bucket base, the parallel used array, and the bucket
+  // count. They map a bucket back to its index so AdvancePastEmptyBuckets can
+  // consult the bits without computing Buckets + NumBuckets or dividing by
+  // sizeof(Bucket).
   pointer Buckets = {};
   const UsedT *Used = {};
+  unsigned NumBuckets = 0;
 
-  DenseMapIterator(BucketItTy Pos, BucketItTy E, pointer BucketsBase,
-                   const UsedT *U, const DebugEpochBase &Epoch)
-      : DebugEpochBase::HandleBase(&Epoch), Ptr(Pos), End(E),
-        Buckets(BucketsBase), Used(U) {
+  DenseMapIterator(BucketItTy Pos, pointer BucketsBase, const UsedT *U,
+                   unsigned NumBuckets, const DebugEpochBase &Epoch)
+      : DebugEpochBase::HandleBase(&Epoch), Ptr(Pos), Buckets(BucketsBase),
+        Used(U), NumBuckets(NumBuckets) {
     assert(isHandleInSync() && "invalid construction!");
   }
 
@@ -561,8 +563,13 @@ public:
     // empty buckets.
     if (IsEmpty)
       return makeEnd(Epoch);
-    auto R = maybeReverse(llvm::make_range(Buckets, Buckets + NumBuckets));
-    DenseMapIterator Iter(R.begin(), R.end(), Buckets, Used, Epoch);
+    BucketItTy Start = [&] {
+      if constexpr (shouldReverseIterate<KeyT>())
+        return BucketItTy(Buckets + NumBuckets);
+      else
+        return Buckets;
+    }();
+    DenseMapIterator Iter(Start, Buckets, Used, NumBuckets, Epoch);
     Iter.AdvancePastEmptyBuckets();
     return Iter;
   }
@@ -570,15 +577,14 @@ public:
   // Use a null position, so comparing with end() does not need to compute the
   // end of the bucket array.
   static DenseMapIterator makeEnd(const DebugEpochBase &Epoch) {
-    return DenseMapIterator({}, {}, nullptr, nullptr, Epoch);
+    return DenseMapIterator({}, nullptr, nullptr, 0, Epoch);
   }
 
   static DenseMapIterator makeIterator(pointer P, pointer Buckets,
                                        const UsedT *Used, unsigned NumBuckets,
                                        const DebugEpochBase &Epoch) {
-    auto R = maybeReverse(llvm::make_range(Buckets, Buckets + NumBuckets));
     constexpr int Offset = shouldReverseIterate<KeyT>() ? 1 : 0;
-    return DenseMapIterator(BucketItTy(P + Offset), R.end(), Buckets, Used,
+    return DenseMapIterator(BucketItTy(P + Offset), Buckets, Used, NumBuckets,
                             Epoch);
   }
 
@@ -589,8 +595,8 @@ public:
             typename = std::enable_if_t<!IsConstSrc && IsConst>>
   DenseMapIterator(
       const DenseMapIterator<KeyT, ValueT, KeyInfoT, Bucket, IsConstSrc> &I)
-      : DebugEpochBase::HandleBase(I), Ptr(I.Ptr), End(I.End),
-        Buckets(I.Buckets), Used(I.Used) {}
+      : DebugEpochBase::HandleBase(I), Ptr(I.Ptr), Buckets(I.Buckets),
+        Used(I.Used), NumBuckets(I.NumBuckets) {}
 
   [[nodiscard]] reference operator*() const {
     assert(isHandleInSync() && "invalid iterator access!");
@@ -627,6 +633,7 @@ public:
 private:
   void AdvancePastEmptyBuckets() {
     if constexpr (shouldReverseIterate<KeyT>()) {
+      const BucketItTy End(Buckets);
       while (Ptr != End && !llvm::densemap::detail::used(Used, &*Ptr - Buckets))
         ++Ptr;
       if (Ptr == End)
@@ -634,7 +641,7 @@ private:
     } else {
       // Forward iteration skips empty buckets a used-word (32 buckets) at a
       // time: scan from the current index for the next set occupancy bit.
-      const size_t N = End - Buckets;
+      const size_t N = NumBuckets;
       size_t I = Ptr - Buckets;
       if (I >= N) {
         Ptr = nullptr;
@@ -652,13 +659,6 @@ private:
       }
       Ptr = Buckets + ((W << 5) + llvm::countr_zero(Bits));
     }
-  }
-
-  static auto maybeReverse(iterator_range<pointer> Range) {
-    if constexpr (shouldReverseIterate<KeyT>())
-      return reverse(Range);
-    else
-      return Range;
   }
 };
 
