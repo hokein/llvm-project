@@ -858,10 +858,11 @@ FileID SourceManager::getFileIDLocal(SourceLocation::UIntTy SLocOffset) const {
   // most newly created FileID.
 
   // LessIndex - This is the lower bound of the range that we're searching.
-  // We know that the offset corresponding to the FileID is less than
-  // SLocOffset.
+  // Invariant: LocalLocOffsetTable[LessIndex] <= SLocOffset.
   unsigned LessIndex = 0;
-  // upper bound of the search range.
+  // GreaterIndex - Upper bound of the search range.
+  // Invariant: GreaterIndex == size() or LocalLocOffsetTable[GreaterIndex] >
+  // SLocOffset.
   unsigned GreaterIndex = LocalLocOffsetTable.size();
   // Use the LastFileIDLookup to prune the search space.
   if (LastLookupStartOffset < SLocOffset)
@@ -869,43 +870,38 @@ FileID SourceManager::getFileIDLocal(SourceLocation::UIntTy SLocOffset) const {
   else
     GreaterIndex = LastFileIDLookup.ID;
 
-  // Find the FileID that contains this.
+  // Gallop backwards from GreaterIndex (either LastFileIDLookup or the end of
+  // LocalLocOffsetTable) to catch nearby hits and narrow the binary search
+  // window [LessIndex, GreaterIndex).
   unsigned NumProbes = 0;
-  while (true) {
-    --GreaterIndex;
-    assert(GreaterIndex < LocalLocOffsetTable.size());
-    if (LocalLocOffsetTable[GreaterIndex] <= SLocOffset) {
-      FileID Res = FileID::get(int(GreaterIndex));
-      // Remember it.  We have good locality across FileID lookups.
-      LastFileIDLookup = Res;
-      LastLookupStartOffset = LocalLocOffsetTable[GreaterIndex];
-      LastLookupEndOffset =
-          GreaterIndex + 1 >= LocalLocOffsetTable.size()
-              ? NextLocalOffset
-              : LocalLocOffsetTable[GreaterIndex + 1];
-      NumLinearScans += NumProbes + 1;
-      return Res;
-    }
-    if (++NumProbes == 8)
+  unsigned Step = 1;
+  while (GreaterIndex - LessIndex > Step) {
+    unsigned Probe = GreaterIndex - Step;
+    ++NumProbes;
+    if (LocalLocOffsetTable[Probe] <= SLocOffset) {
+      LessIndex = Probe;
       break;
+    }
+    GreaterIndex = Probe;
+    Step *= 2;
   }
+  NumLinearScans += NumProbes;
 
-  while (LessIndex < GreaterIndex) {
+  while (LessIndex + 1 < GreaterIndex) {
     ++NumBinaryProbes;
 
     unsigned MiddleIndex = LessIndex + (GreaterIndex - LessIndex) / 2;
     if (LocalLocOffsetTable[MiddleIndex] <= SLocOffset)
-      LessIndex = MiddleIndex + 1;
+      LessIndex = MiddleIndex;
     else
       GreaterIndex = MiddleIndex;
   }
 
-  // At this point, LessIndex is the index of the *first element greater than*
-  // SLocOffset. The element we are actually looking for is the one immediately
-  // before it.
-  LastLookupStartOffset = LocalLocOffsetTable[LessIndex - 1];
-  LastLookupEndOffset = LocalLocOffsetTable[LessIndex];
-  return LastFileIDLookup = FileID::get(LessIndex - 1);
+  LastLookupStartOffset = LocalLocOffsetTable[LessIndex];
+  LastLookupEndOffset = GreaterIndex >= LocalLocOffsetTable.size()
+                            ? NextLocalOffset
+                            : LocalLocOffsetTable[GreaterIndex];
+  return LastFileIDLookup = FileID::get(LessIndex);
 }
 
 /// Return the FileID for a SourceLocation with a high offset.
