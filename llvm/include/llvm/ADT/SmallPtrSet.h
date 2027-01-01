@@ -211,22 +211,18 @@ protected:
     return true;
   }
 
-  /// Returns the raw pointer needed to construct an iterator.  If element not
-  /// found, this will be EndPointer.  Otherwise, it will be a pointer to the
-  /// slot which stores Ptr;
+  /// Returns the raw pointer to the slot storing Ptr, or nullptr if not found.
   const void *const *find_imp(const void *Ptr) const {
     if (isSmall()) {
       // Linear search for the item.
       for (const void *const &Bucket : small_buckets())
         if (Bucket == Ptr)
           return &Bucket;
-      return EndPointer();
+      return nullptr;
     }
 
     // Big set case.
-    if (auto *Bucket = doFind(Ptr))
-      return Bucket;
-    return EndPointer();
+    return doFind(Ptr);
   }
 
   bool contains_imp(const void *Ptr) const {
@@ -291,13 +287,28 @@ class LLVM_DEBUGEPOCHBASE_HANDLEBASE_EMPTYBASE SmallPtrSetIterator
   BucketItTy Bucket = {};
   BucketItTy End = {};
 
+  struct ValidTag {};
+
   /// AdvanceIfNotValid - If the current bucket isn't valid, advance to a bucket
-  /// that is.   This is guaranteed to stop because the end() bucket is marked
-  /// valid.
+  /// that is.
   void AdvanceIfNotValid() {
     assert(Bucket <= End);
     while (Bucket != End && *Bucket == SmallPtrSetImplBase::getEmptyMarker())
       ++Bucket;
+    if (Bucket == End)
+      Bucket = BucketItTy();
+  }
+
+  explicit SmallPtrSetIterator(const DebugEpochBase &Epoch)
+      : DebugEpochBase::HandleBase(&Epoch) {}
+
+  SmallPtrSetIterator(const void *const *BP, const void *const *E,
+                      const DebugEpochBase &Epoch, ValidTag)
+      : DebugEpochBase::HandleBase(&Epoch), Bucket(BucketItTy(BP)),
+        End(BucketItTy(E)) {
+    assert(Bucket != End && "valid iterator must not be at end");
+    assert(*Bucket != SmallPtrSetImplBase::getEmptyMarker() &&
+           "valid iterator must point to an occupied bucket");
   }
 
 public:
@@ -316,14 +327,28 @@ public:
     AdvanceIfNotValid();
   }
 
+  // Use a null position, so comparing with end() does not need to compute the
+  // end of the bucket array.
+  static SmallPtrSetIterator makeEnd(const DebugEpochBase &Epoch) {
+    return SmallPtrSetIterator(Epoch);
+  }
+
+  static SmallPtrSetIterator makeValid(const void *const *BP,
+                                       const void *const *E,
+                                       const DebugEpochBase &Epoch) {
+    return SmallPtrSetIterator(BP, E, Epoch, ValidTag{});
+  }
+
   [[nodiscard]] const PtrTy operator*() const {
     assert(isHandleInSync() && "invalid iterator access!");
+    assert(Bucket != BucketItTy() && "dereferencing end() iterator");
     assert(Bucket < End);
     return PtrTraits::getFromVoidPointer(const_cast<void *>(*Bucket));
   }
 
   inline SmallPtrSetIterator &operator++() { // Preincrement
     assert(isHandleInSync() && "invalid iterator access!");
+    assert(Bucket != BucketItTy() && "incrementing end() iterator");
     ++Bucket;
     AdvanceIfNotValid();
     return *this;
@@ -372,7 +397,7 @@ public:
   /// the element equal to Ptr.
   std::pair<iterator, bool> insert(PtrType Ptr) {
     auto p = insert_imp(PtrTraits::getAsVoidPointer(Ptr));
-    return {makeIterator(p.first), p.second};
+    return {makeFoundIterator(p.first), p.second};
   }
 
   /// Insert the given pointer with an iterator hint that is ignored. This is
@@ -448,7 +473,9 @@ public:
     return contains_imp(ConstPtrTraits::getAsVoidPointer(Ptr));
   }
   [[nodiscard]] iterator find(ConstPtrType Ptr) const {
-    return makeIterator(find_imp(ConstPtrTraits::getAsVoidPointer(Ptr)));
+    if (const void *const *P = find_imp(ConstPtrTraits::getAsVoidPointer(Ptr)))
+      return makeFoundIterator(P);
+    return end();
   }
   [[nodiscard]] bool contains(ConstPtrType Ptr) const {
     return contains_imp(ConstPtrTraits::getAsVoidPointer(Ptr));
@@ -468,20 +495,22 @@ public:
   }
 
   [[nodiscard]] iterator begin() const {
+    if (empty())
+      return end();
     if constexpr (shouldReverseIterate())
-      return makeIterator(EndPointer() - 1);
+      return iterator(EndPointer(), CurArray, *this);
     else
-      return makeIterator(CurArray);
+      return iterator(CurArray, EndPointer(), *this);
   }
-  [[nodiscard]] iterator end() const { return makeIterator(EndPointer()); }
+  [[nodiscard]] iterator end() const { return iterator::makeEnd(*this); }
 
 private:
-  /// Create an iterator that dereferences to same place as the given pointer.
-  iterator makeIterator(const void *const *P) const {
+  /// Create an iterator pointing to a known-occupied bucket.
+  iterator makeFoundIterator(const void *const *P) const {
     if constexpr (shouldReverseIterate())
-      return iterator(P == EndPointer() ? CurArray : P + 1, CurArray, *this);
+      return iterator::makeValid(P + 1, CurArray, *this);
     else
-      return iterator(P, EndPointer(), *this);
+      return iterator::makeValid(P, EndPointer(), *this);
   }
 };
 

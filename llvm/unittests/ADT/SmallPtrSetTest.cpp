@@ -531,6 +531,19 @@ TEST(SmallPtrSetTest, InsertInvalidatesIteratorComparison) {
   Set.insert(&Vals[1]);
   EXPECT_DEATH((void)(It == Set.end()), "incomparable iterators");
 }
+
+TEST(SmallPtrSetTest, EndIteratorAccess) {
+  int Val = 1;
+  SmallPtrSet<int *, 4> Set;
+  EXPECT_EQ(Set.begin(), Set.end());
+  EXPECT_EQ(Set.find(&Val), Set.end());
+  Set.insert(&Val);
+  auto It = Set.begin();
+  ++It;
+  EXPECT_EQ(It, Set.end());
+  EXPECT_DEATH((void)*It, "dereferencing end");
+  EXPECT_DEATH((void)++It, "incrementing end");
+}
 #endif
 
 namespace {
